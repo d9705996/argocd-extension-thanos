@@ -47,9 +47,9 @@ const CSS = `
 .thd-tab--active { border-bottom-color: #0DADEA; opacity: 1; }
 .thd-tab__count { margin-left: 6px; font-size: 11px; background: rgba(233,109,118,.18); color: #E96D76; border-radius: 9px; padding: 1px 7px; }
 .thd-tab__count--neutral { background: var(--hover); color: inherit; border: 1px solid var(--line-strong); }
-.thd-seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+.thd-seg { display: inline-flex; background: var(--card); border: 1px solid var(--card-border); border-radius: 6px; overflow: hidden; }
 .thd-seg button { background: none; border: 0; color: inherit; padding: 5px 12px; cursor: pointer; font-size: 12px; opacity: .75; }
-.thd-seg button + button { border-left: 1px solid var(--line-strong); }
+.thd-seg button + button { border-left: 1px solid var(--card-border); }
 .thd-seg .thd-seg--on { background: rgba(13,173,234,.15); color: #0DADEA; opacity: 1; font-weight: 600; }
 
 /* KPI tiles */
@@ -81,6 +81,18 @@ const CSS = `
 .thd-hrow { display: grid; grid-template-columns: minmax(140px, 38%) 1fr 64px; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: default; }
 .thd-hrow--click { cursor: pointer; }
 .thd-hrow:hover { background: var(--hover); }
+.thd-attn { display: flex; flex-direction: column; }
+.thd-attn__row { display: grid; grid-template-columns: 18px minmax(120px, 30%) 1fr; align-items: center; gap: 10px; padding: 8px; border-bottom: 1px solid var(--line); }
+.thd-attn__row > .fa { font-size: 14px; text-align: center; }
+.thd-attn__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.thd-attn__issues { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.thd-issue { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 9px; border-radius: 10px; background: var(--hover); border: 1px solid var(--line-strong); white-space: nowrap; }
+.thd-attn__ok { padding: 10px 8px 2px; font-size: 13px; }
+.thd-attn .thd-btn--link { align-self: flex-start; margin-top: 6px; }
+.thd-table--compact td, .thd-table--compact th { padding-top: 7px; padding-bottom: 7px; }
+.thd-row--click { cursor: pointer; }
+.thd-row--click:hover { background: var(--hover); }
+.thd-row--on { background: rgba(13,173,234,.10); }
 .thd-hrow__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thd-hrow__sub { color: var(--muted); font-size: 11px; }
 .thd-hrow__track { height: 10px; background: var(--track); border-radius: 0 4px 4px 0; }

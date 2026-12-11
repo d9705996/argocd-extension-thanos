@@ -8,6 +8,8 @@
 
 > Community project, not affiliated with the Argo or Thanos projects.
 
+![Metrics page](docs/screenshots/fleet.png)
+
 Shows what your applications do at runtime, from Thanos (or any Prometheus-compatible API), next to what Argo CD deployed:
 
 - **Status panel** item on every application: current CPU, memory and firing alerts. Click it to open a flyout with the full metrics view.
@@ -18,7 +20,15 @@ Shows what your applications do at runtime, from Thanos (or any Prometheus-compa
   - *Alerts:* the application's firing and pending alerts, with summary and runbook, and a firing history next to the syncs.
   - *Rightsizing:* p95 and peak CPU and memory per container over up to 30 days (where Thanos' long retention pays off) against requests and limits: over- and under-provisioned containers, missing requests, OOM risk, the requests you could release, and a copyable `resources:` block.
   - *Thanos:* which cluster label value the application maps to, whether Thanos has data for it, and the health and time coverage of every store endpoint.
-- **"Metrics" page** in the left navigation, across every application the user can see: totals, top consumers, every alert, unused requested capacity per application, and the Thanos store status. Cluster, project and search filters are kept in the URL.
+- **"Metrics" page** in the left navigation, across every application the user can see: healthy applications, a *Needs attention* list (firing alerts, OOM kills, memory near the limit, unready pods, restarts, missing requests; worst first), every cluster side by side (click one to filter), top consumers, every alert, unused requested capacity per application, and the Thanos store status. Cluster, project and search filters are kept in the URL.
+
+| Application overview, syncs on the time axis | Sync impact |
+| --- | --- |
+| ![Overview](docs/screenshots/overview.png) | ![Sync impact](docs/screenshots/sync-impact.png) |
+| **Alerts, from a second cluster** | **Rightsizing** |
+| ![Alerts](docs/screenshots/alerts.png) | ![Rightsizing](docs/screenshots/rightsizing.png) |
+| **Resource tab, per pod** | **Thanos stores, two clusters** |
+| ![Resource tab](docs/screenshots/resource-tab.png) | ![Thanos](docs/screenshots/thanos.png) |
 
 Argo CD always appends extension pages to the end of the navigation; the position can't be chosen.
 
@@ -54,12 +64,13 @@ Add charts with a ConfigMap (`thanos-argocd-panels`, key `panels.json`, mounted 
       "agg": "max",
       "impact": true,
       "better": "lower",
-      "expr": "sum by (namespace, pod) (rate(http_requests_total{$scope,$pods,code=~\"5..\"}[$rate])) / sum by (namespace, pod) (rate(http_requests_total{$scope,$pods}[$rate]))"
+      "expr": "(sum by (namespace, pod) (rate(http_requests_total{$scope,$pods,code=~\"5..\"}[$rate])) or 0 * sum by (namespace, pod) (rate(http_requests_total{$scope,$pods}[$rate]))) / sum by (namespace, pod) (rate(http_requests_total{$scope,$pods}[$rate]))"
     }
   ]
 }
 ```
 
+- Ratios: a series with no samples is missing, not 0. Write `(errors or 0 * total) / total` (as above), so a pod without errors shows 0% and Sync impact can say "improved".
 - `expr` returns one series per pod (`by (namespace, pod)`); the backend groups them by workload with `agg` (`sum`, `max` or `avg`). Series without a `pod` label are shown as they are.
 - Placeholders: `$scope` (cluster and namespace matchers, **required** in every expression), `$pods` (the application's or selected workload's pods), `$rate` (a `rate()` window suited to the step), `$window` (sync impact window), `$app` (application name).
 - `unit`: `cores`, `bytes`, `Bps`, `reqps`, `seconds`, `percent` (0..1) or `count`.
@@ -77,7 +88,7 @@ Add charts with a ConfigMap (`thanos-argocd-panels`, key `panels.json`, mounted 
 | `deploy/backend.yaml` | Backend Deployment, Service, RBAC, panels ConfigMap, NetworkPolicy |
 | `deploy/local/` | Helm values, Thanos Query, demo panels, apps and load generator for the local environment; `edge/` for the second cluster |
 | `hack/` | Local environment scripts (bash; on Windows run them from Git Bash) |
-| `docs/` | Logo |
+| `docs/` | Logo, social preview image, screenshots |
 
 ## Local development
 

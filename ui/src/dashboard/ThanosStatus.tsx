@@ -111,7 +111,7 @@ function StoresTable({ stores }: { stores: StoreInfo[] }) {
                 <i className={`fa ${TYPE_ICON[s.type] || 'fa-database'}`} style={{ marginRight: 6, opacity: 0.7 }} />
                 {s.type}
               </td>
-              <td style={{ wordBreak: 'break-all' }}>{s.name}</td>
+              <td style={{ whiteSpace: 'nowrap' }}>{s.name}</td>
               <td>
                 {s.lastError ? (
                   <span className='thd-verdict' style={{ color: STATUS.bad }} title={s.lastError}>

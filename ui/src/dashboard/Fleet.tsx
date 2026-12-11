@@ -156,7 +156,7 @@ export function FleetMetrics() {
       ) : !state.loading && state.total === 0 && !state.error ? (
         <Empty icon='fa-th-large'>No applications visible to you.</Empty>
       ) : tab === 'overview' ? (
-        <Overview entries={scanned} totals={totals} firing={firing} />
+        <Overview entries={scanned} totals={totals} firing={firing} cluster={filters.cluster} onCluster={(c) => setFilters({ ...filters, cluster: c })} />
       ) : tab === 'alerts' ? (
         <FleetAlerts entries={scanned} />
       ) : tab === 'efficiency' ? (
@@ -203,12 +203,166 @@ function HBars({ rows, unit, color }: { rows: Array<{ key: string; name: string;
 
 type SortKey = 'name' | 'cpu' | 'memory' | 'restarts' | 'alerts';
 
-function Overview({ entries, totals, firing }: { entries: AppEntry[]; totals: Stats; firing: number }) {
+type Level = 'bad' | 'warn' | 'info';
+interface Issue {
+  level: Level;
+  text: string;
+}
+const LEVEL_RANK: Record<Level, number> = { bad: 0, warn: 1, info: 2 };
+const LEVEL_COLOR: Record<Level, string> = { bad: STATUS.bad, warn: STATUS.warn, info: STATUS.neutral };
+const LEVEL_ICON: Record<Level, string> = { bad: 'fa-times-circle', warn: 'fa-exclamation-triangle', info: 'fa-info-circle' };
+
+const pct = (a: number, b: number) => `${Math.round((a / b) * 100)}%`;
+
+// What is wrong with an application right now, worst first.
+function issuesOf(e: AppEntry): Issue[] {
+  const t = e.data!.totals;
+  const out: Issue[] = [];
+  const firing = e.data!.alerts.filter((a) => a.state === 'firing');
+  if (firing.length) out.push({ level: 'bad', text: firing.length === 1 ? firing[0].name : `${firing.length} firing alerts` });
+  if (t.oomKilled) out.push({ level: 'bad', text: `${t.oomKilled} pod${t.oomKilled === 1 ? '' : 's'} OOMKilled` });
+  if (t.memLimit > 0 && t.memory > 0.9 * t.memLimit) out.push({ level: 'bad', text: `memory at ${pct(t.memory, t.memLimit)} of limit` });
+  if (t.pods > 0 && t.ready < t.pods) out.push({ level: 'warn', text: `${t.ready}/${t.pods} pods ready` });
+  if (t.restarts >= 1) out.push({ level: 'warn', text: `${Math.round(t.restarts)} restart${Math.round(t.restarts) === 1 ? '' : 's'} in 1h` });
+  const pending = e.data!.alerts.length - firing.length;
+  if (pending > 0) out.push({ level: 'warn', text: `${pending} pending alert${pending === 1 ? '' : 's'}` });
+  if (t.cpuRequest > 0 && t.cpu > t.cpuRequest) out.push({ level: 'warn', text: `CPU at ${pct(t.cpu, t.cpuRequest)} of request` });
+  if (t.pods > 0 && (t.cpuRequest === 0 || t.memRequest === 0)) out.push({ level: 'info', text: 'no resource requests' });
+  return out.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
+}
+
+function Attention({ entries }: { entries: AppEntry[] }) {
+  const [all, setAll] = React.useState(false);
+  const rows = entries
+    .map((e) => ({ e, issues: issuesOf(e) }))
+    .filter((r) => r.issues.length > 0)
+    .sort((a, b) => LEVEL_RANK[a.issues[0].level] - LEVEL_RANK[b.issues[0].level] || b.issues.length - a.issues.length || a.e.app.metadata.name.localeCompare(b.e.app.metadata.name));
+  const healthy = entries.length - rows.length;
+  const shown = all ? rows : rows.slice(0, 6);
+  return (
+    <div className='thd-card'>
+      <div className='thd-card__head'>
+        <h4 className='thd-card__title'>Needs attention</h4>
+        <span className='thd-card__sub'>
+          {rows.length} of {entries.length} applications · worst first
+        </span>
+      </div>
+      <div className='thd-card__body'>
+        {rows.length === 0 ? (
+          <div className='thd-attn__ok'>
+            <i className='fa fa-check-circle' style={{ color: STATUS.good }} /> All {entries.length} applications look healthy: no alerts, OOM kills, restarts or unready pods.
+          </div>
+        ) : (
+          <div className='thd-attn'>
+            {shown.map(({ e, issues }) => (
+              <div key={appKey(e.app)} className='thd-attn__row'>
+                <i className={`fa ${LEVEL_ICON[issues[0].level]}`} style={{ color: LEVEL_COLOR[issues[0].level] }} title={issues[0].level === 'bad' ? 'critical' : issues[0].level === 'warn' ? 'warning' : 'info'} />
+                <div className='thd-attn__name'>
+                  <a className='thd-link' href={appLink(e.app)}>
+                    {e.app.metadata.name}
+                  </a>
+                  <div className='thd-hrow__sub'>{clusterOf(e)}</div>
+                </div>
+                <div className='thd-attn__issues'>
+                  {issues.map((i) => (
+                    <span key={i.text} className='thd-issue'>
+                      <span className='thd-dot' style={{ background: LEVEL_COLOR[i.level] }} />
+                      {i.text}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {rows.length > 6 && (
+              <button className='thd-btn thd-btn--link' onClick={() => setAll(!all)}>
+                {all ? 'Show fewer' : `Show all ${rows.length}`}
+              </button>
+            )}
+            {healthy > 0 && (
+              <div className='thd-attn__ok thd-muted'>
+                <i className='fa fa-check-circle' style={{ color: STATUS.good }} /> {healthy} other application{healthy === 1 ? '' : 's'} healthy
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Clusters({ entries, onPick, picked }: { entries: AppEntry[]; onPick: (c: string) => void; picked: string }) {
+  const by = new Map<string, AppEntry[]>();
+  entries.forEach((e) => by.set(clusterOf(e), [...(by.get(clusterOf(e)) || []), e]));
+  const rows = [...by.entries()].map(([name, list]) => ({
+    name,
+    list,
+    t: sumStats(list.map((e) => e.data!.totals)),
+    firing: list.reduce((n, e) => n + e.data!.alerts.filter((a) => a.state === 'firing').length, 0),
+    attention: list.filter((e) => issuesOf(e).some((i) => i.level !== 'info')).length,
+  }));
+  rows.sort((a, b) => b.list.length - a.list.length || a.name.localeCompare(b.name));
+  return (
+    <div className='thd-card'>
+      <div className='thd-card__head'>
+        <h4 className='thd-card__title'>Clusters</h4>
+        <span className='thd-card__sub'>{picked ? 'click again to show all' : 'click to filter'}</span>
+      </div>
+      <div className='thd-card__body thd-card__body--flush'>
+        <table className='thd-table thd-table--compact'>
+          <thead>
+            <tr>
+              <th>Cluster</th>
+              <th className='thd-right'>Pods</th>
+              <th>CPU</th>
+              <th>Memory</th>
+              <th className='thd-right'>Alerts</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name} className={'thd-row--click' + (picked === r.name ? ' thd-row--on' : '')} onClick={() => onPick(picked === r.name ? '' : r.name)}>
+                <td>
+                  <span className='thd-tag'>{r.name}</span>
+                  <div className='thd-muted' style={{ marginTop: 3 }}>
+                    {r.list.length} app{r.list.length === 1 ? '' : 's'}
+                    {r.attention > 0 && (
+                      <>
+                        {' · '}
+                        <span style={{ color: 'inherit' }}>
+                          <span className='thd-dot' style={{ background: STATUS.warn, marginRight: 4 }} />
+                          {r.attention} need{r.attention === 1 ? 's' : ''} attention
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </td>
+                <td className='thd-right thd-num'>
+                  <span style={{ color: r.t.ready < r.t.pods ? STATUS.warn : undefined }}>{r.t.ready}</span> / {r.t.pods}
+                </td>
+                <td style={{ minWidth: 130 }}>
+                  <Usage used={r.t.cpu} request={r.t.cpuRequest} limit={0} unit='cores' />
+                </td>
+                <td style={{ minWidth: 130 }}>
+                  <Usage used={r.t.memory} request={r.t.memRequest} limit={0} unit='bytes' />
+                </td>
+                <td className='thd-right thd-num' style={{ color: r.firing ? STATUS.bad : undefined }}>
+                  {r.firing || '—'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function Overview({ entries, totals, firing, cluster, onCluster }: { entries: AppEntry[]; totals: Stats; firing: number; cluster: string; onCluster: (c: string) => void }) {
   const [sort, setSort] = React.useState<SortKey>('cpu');
   const top = (f: (s: Stats) => number) =>
     [...entries]
       .sort((a, b) => f(b.data!.totals) - f(a.data!.totals))
-      .slice(0, 8)
+      .slice(0, 5)
       .filter((e) => f(e.data!.totals) > 0)
       .map((e) => ({ key: appKey(e.app), name: e.app.metadata.name, sub: clusterOf(e), value: f(e.data!.totals), href: appLink(e.app) }));
   const sorted = [...entries].sort((a, b) =>
@@ -219,15 +373,28 @@ function Overview({ entries, totals, firing }: { entries: AppEntry[]; totals: St
       {label} {sort === k && <i className='fa fa-sort-down' />}
     </th>
   );
-  const restarting = entries.filter((e) => e.data!.totals.restarts >= 1).length;
+  const attention = entries.filter((e) => issuesOf(e).some((i) => i.level !== 'info')).length;
+  const healthy = entries.length - attention;
+  const pending = entries.reduce((n, e) => n + e.data!.alerts.filter((a) => a.state !== 'firing').length, 0);
+  const clusters = new Set(entries.map(clusterOf)).size;
   return (
     <>
       <div className='thd-kpis' style={{ gridTemplateColumns: 'repeat(5, minmax(150px, 1fr))' }}>
-        <Kpi label='Pods ready' icon='fa-cubes' value={<>{totals.ready}<span className='thd-kpi__of'> / {totals.pods}</span></>} detail={`${entries.length} applications`} />
+        <Kpi
+          label='Healthy applications'
+          icon='fa-heartbeat'
+          color={attention ? STATUS.warn : STATUS.good}
+          value={<>{healthy}<span className='thd-kpi__of'> / {entries.length}</span></>}
+          detail={`${clusters} cluster${clusters === 1 ? '' : 's'} · ${attention ? `${attention} need${attention === 1 ? 's' : ''} attention` : 'nothing to look at'}`}
+        />
+        <Kpi label='Pods ready' icon='fa-cubes' color={totals.ready < totals.pods ? STATUS.warn : undefined} value={<>{totals.ready}<span className='thd-kpi__of'> / {totals.pods}</span></>} detail={`${Math.round(totals.restarts)} restarts · ${totals.oomKilled} OOMKilled (1h)`} />
         <Kpi label='CPU' icon='fa-microchip' value={formatValue(totals.cpu, 'cores')} detail={<Usage used={totals.cpu} request={totals.cpuRequest} limit={0} unit='cores' />} />
         <Kpi label='Memory' icon='fa-memory' value={formatValue(totals.memory, 'bytes')} detail={<Usage used={totals.memory} request={totals.memRequest} limit={0} unit='bytes' />} />
-        <Kpi label='Restarts (1h)' icon='fa-redo' color={totals.restarts ? STATUS.warn : undefined} value={Math.round(totals.restarts)} detail={`${restarting} application${restarting === 1 ? '' : 's'} restarting`} />
-        <Kpi label='Firing alerts' icon='fa-bell' color={firing ? STATUS.bad : undefined} value={firing} detail={`${totals.oomKilled} pods last OOMKilled`} />
+        <Kpi label='Firing alerts' icon='fa-bell' color={firing ? STATUS.bad : undefined} value={firing} detail={`${pending} pending`} />
+      </div>
+      <div className='thd-grid2'>
+        <Attention entries={entries} />
+        <Clusters entries={entries} picked={cluster} onPick={onCluster} />
       </div>
       <div className='thd-grid2'>
         <div className='thd-card'>
@@ -265,13 +432,15 @@ function Overview({ entries, totals, firing }: { entries: AppEntry[]; totals: St
           <tbody>
             {sorted.map((e) => {
               const t = e.data!.totals;
+              const worst = issuesOf(e).filter((i) => i.level !== 'info')[0];
               return (
                 <tr key={appKey(e.app)}>
                   <td>
+                    <span className='thd-dot' style={{ background: worst ? LEVEL_COLOR[worst.level] : STATUS.good, marginRight: 8 }} title={worst ? worst.text : 'healthy'} />
                     <a className='thd-link' href={appLink(e.app)}>
                       {e.app.metadata.name}
                     </a>
-                    <div className='thd-muted'>
+                    <div className='thd-muted' style={{ marginLeft: 16 }}>
                       {e.app.spec.project} · {e.app.spec.destination?.namespace}
                     </div>
                   </td>

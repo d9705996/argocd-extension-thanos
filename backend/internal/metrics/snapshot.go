@@ -59,6 +59,10 @@ type snapQuery struct {
 	set   func(*PodStats, float64)
 }
 
+// lookback names the queries over a past window (increase over 1h): they also
+// return pods deleted since, so they only add to pods that exist now.
+var lookback = map[string]bool{"restarts": true}
+
 var snapQueries = []snapQuery{
 	{"cpu", `sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{%s}[5m]))`, container, `container="",pod!=""`, func(p *PodStats, v float64) { p.CPU = v }},
 	{"memory", `sum by (namespace, pod) (container_memory_working_set_bytes{%s})`, container, `container="",pod!=""`, func(p *PodStats, v float64) { p.Memory = v }},
@@ -130,6 +134,11 @@ func (s *Snapshots) load(ctx context.Context, cluster string) (*Snapshot, error)
 			}
 		}
 	}
+	type deferred struct {
+		q       snapQuery
+		samples []thanos.Sample
+	}
+	var later []deferred
 	for _, q := range snapQueries {
 		wg.Add(1)
 		go func(q snapQuery) {
@@ -142,6 +151,10 @@ func (s *Snapshots) load(ctx context.Context, cluster string) (*Snapshot, error)
 			mu.Lock()
 			defer mu.Unlock()
 			note(q.name, warnings, err)
+			if lookback[q.name] {
+				later = append(later, deferred{q, samples})
+				return
+			}
 			for _, smp := range samples {
 				k := PodKey{smp.Metric["namespace"], smp.Metric["pod"]}
 				if k.Pod == "" {
@@ -190,6 +203,13 @@ func (s *Snapshots) load(ctx context.Context, cluster string) (*Snapshot, error)
 		}
 	}()
 	wg.Wait()
+	for _, d := range later {
+		for _, smp := range d.samples {
+			if p := snap.Pods[PodKey{smp.Metric["namespace"], smp.Metric["pod"]}]; p != nil {
+				d.q.set(p, smp.Value)
+			}
+		}
+	}
 	if failed == len(snapQueries)+1 {
 		return nil, firstErr
 	}

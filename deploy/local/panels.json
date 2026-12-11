@@ -16,8 +16,8 @@
       "agg": "max",
       "impact": true,
       "better": "lower",
-      "expr": "sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$rate])) / sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods}[$rate]))",
-      "impactExpr": "sum(rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$window])) / sum(rate(http_request_duration_seconds_count{$scope,$pods}[$window]))"
+      "expr": "(sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$rate])) or 0 * sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods}[$rate]))) / sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods}[$rate]))",
+      "impactExpr": "(sum(rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$window])) or vector(0)) / sum(rate(http_request_duration_seconds_count{$scope,$pods}[$window]))"
     },
     {
       "id": "http-p95",
