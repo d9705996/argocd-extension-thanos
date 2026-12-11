@@ -1,0 +1,410 @@
+import * as React from 'react';
+import { AppEntry, appLink, fetchThanos, useFleet, useLoad } from '../api';
+import { AlertsTable, Empty, ErrorBox, Frame, Kpi, Loading, STATUS, UpdatedAgo, Usage } from '../components';
+import { formatValue } from '../format';
+import { Alert, Application, Stats } from '../types';
+import { ThanosView } from './ThanosStatus';
+
+type Tab = 'overview' | 'alerts' | 'efficiency' | 'thanos';
+const TABS: Tab[] = ['overview', 'alerts', 'efficiency', 'thanos'];
+const AUTO_REFRESH_MS = 60_000;
+
+// Filters live in the URL (th-* params) so a filtered view can be shared.
+interface Filters {
+  cluster: string;
+  project: string;
+  q: string;
+}
+const KEYS: Array<keyof Filters> = ['cluster', 'project', 'q'];
+
+function readURL(): { f: Filters; tab: Tab } {
+  const p = new URLSearchParams(window.location.search);
+  const tab = p.get('th-tab') as Tab;
+  return { f: { cluster: p.get('th-cluster') || '', project: p.get('th-project') || '', q: p.get('th-q') || '' }, tab: TABS.includes(tab) ? tab : 'overview' };
+}
+
+const appKey = (a: Application) => `${a.metadata.namespace}/${a.metadata.name}`;
+const clusterOf = (e: AppEntry) => e.data?.cluster.name || e.app.spec.destination?.name || e.app.spec.destination?.server || 'unknown';
+
+export function FleetMetrics() {
+  const state = useFleet();
+  const initial = React.useMemo(readURL, []);
+  const [filters, setFilters] = React.useState<Filters>(initial.f);
+  const [tab, setTab] = React.useState<Tab>(initial.tab);
+
+  React.useEffect(() => {
+    const url = new URL(window.location.href);
+    KEYS.forEach((k) => (filters[k] ? url.searchParams.set('th-' + k, filters[k]) : url.searchParams.delete('th-' + k)));
+    tab === 'overview' ? url.searchParams.delete('th-tab') : url.searchParams.set('th-tab', tab);
+    window.history.replaceState(window.history.state, '', url.toString());
+  }, [filters, tab]);
+
+  // Rescan periodically while the page is visible.
+  const latest = React.useRef(state);
+  latest.current = state;
+  React.useEffect(() => {
+    const t = window.setInterval(() => !document.hidden && !latest.current.loading && latest.current.reload(), AUTO_REFRESH_MS);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const q = filters.q.trim().toLowerCase();
+  const entries = state.entries.filter(
+    (e) =>
+      (!filters.cluster || clusterOf(e) === filters.cluster) &&
+      (!filters.project || e.app.spec.project === filters.project) &&
+      (!q || e.app.metadata.name.toLowerCase().includes(q) || (e.app.spec.destination?.namespace || '').includes(q)),
+  );
+  const scanned = entries.filter((e) => e.data);
+  const failed = entries.filter((e) => e.error);
+  const totals = sumStats(scanned.map((e) => e.data!.totals));
+  const clusters = [...new Set(state.entries.map(clusterOf))].sort();
+  const projects = [...new Set(state.entries.map((e) => e.app.spec.project || 'default'))].sort();
+  const firing = scanned.reduce((n, e) => n + e.data!.totals.alerts, 0);
+
+  const tabs: Array<{ id: Tab; label: string; icon: string; count?: number }> = [
+    { id: 'overview', label: 'Overview', icon: 'fa-chart-bar' },
+    { id: 'alerts', label: 'Alerts', icon: 'fa-bell', count: firing },
+    { id: 'efficiency', label: 'Efficiency', icon: 'fa-balance-scale' },
+    { id: 'thanos', label: 'Thanos', icon: 'fa-database' },
+  ];
+
+  return (
+    <Frame>
+      <div className='thd-head'>
+        <h3 className='thd-head__title'>
+          <span className='thd-head__icon'>
+            <i className='fa fa-chart-area' />
+          </span>
+          Metrics
+        </h3>
+        <span className='thd-head__meta'>
+          {state.loading ? (
+            `Scanning applications… ${state.done}/${state.total}`
+          ) : (
+            <>
+              {state.total} application{state.total === 1 ? '' : 's'} · <UpdatedAgo date={state.updatedAt} />
+            </>
+          )}
+        </span>
+        <span style={{ flex: 1 }} />
+        <button className='thd-btn' onClick={state.reload} disabled={state.loading}>
+          <i className={`fa fa-redo ${state.loading ? 'fa-spin' : ''}`} /> Refresh
+        </button>
+      </div>
+      {state.loading && state.total > 0 && (
+        <div className='thd-progress'>
+          <div className='thd-progress__fill' style={{ width: `${(state.done / state.total) * 100}%` }} />
+        </div>
+      )}
+
+      <div className='thd-card thd-filterbar'>
+        <label className='thd-field'>
+          <span className='thd-field__label'>Cluster</span>
+          <select className={'thd-control' + (filters.cluster ? ' thd-control--active' : '')} value={filters.cluster} onChange={(e) => setFilters({ ...filters, cluster: e.target.value })}>
+            <option value=''>All clusters</option>
+            {clusters.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+        <label className='thd-field'>
+          <span className='thd-field__label'>Project</span>
+          <select className={'thd-control' + (filters.project ? ' thd-control--active' : '')} value={filters.project} onChange={(e) => setFilters({ ...filters, project: e.target.value })}>
+            <option value=''>All projects</option>
+            {projects.map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+        </label>
+        <label className='thd-field thd-field--grow'>
+          <span className='thd-field__label'>Search</span>
+          <span className='thd-search'>
+            <i className='fa fa-search' />
+            <input className={'thd-control' + (filters.q ? ' thd-control--active' : '')} placeholder='Application or namespace…' value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+          </span>
+        </label>
+        <button className='thd-btn thd-btn--link' onClick={() => setFilters({ cluster: '', project: '', q: '' })} disabled={!filters.cluster && !filters.project && !filters.q}>
+          <i className='fa fa-times' /> Clear
+        </button>
+      </div>
+
+      <div className='thd-tabs'>
+        {tabs.map((t) => (
+          <button key={t.id} className={'thd-tab' + (tab === t.id ? ' thd-tab--active' : '')} onClick={() => setTab(t.id)}>
+            <i className={`fa ${t.icon}`} style={{ marginRight: 6 }} />
+            {t.label}
+            {t.count ? <span className='thd-tab__count'>{t.count}</span> : null}
+          </button>
+        ))}
+      </div>
+
+      {state.error && <div className='thd-error'>Could not list applications: {state.error.message}</div>}
+      {failed.length > 0 && (
+        <div className='thd-notice'>
+          <i className='fa fa-exclamation-triangle' style={{ color: STATUS.warn }} />
+          {failed.length} application{failed.length === 1 ? '' : 's'} could not be read:{' '}
+          {failed
+            .slice(0, 3)
+            .map((e) => `${e.app.metadata.name} (${e.error!.message})`)
+            .join('; ')}
+          {failed.length > 3 ? ' …' : ''}
+        </div>
+      )}
+
+      {state.loading && scanned.length === 0 && !state.error ? (
+        <Loading what='metrics' />
+      ) : !state.loading && state.total === 0 && !state.error ? (
+        <Empty icon='fa-th-large'>No applications visible to you.</Empty>
+      ) : tab === 'overview' ? (
+        <Overview entries={scanned} totals={totals} firing={firing} />
+      ) : tab === 'alerts' ? (
+        <FleetAlerts entries={scanned} />
+      ) : tab === 'efficiency' ? (
+        <Efficiency entries={scanned} totals={totals} />
+      ) : (
+        <FleetThanos entries={scanned} />
+      )}
+    </Frame>
+  );
+}
+
+function sumStats(list: Stats[]): Stats {
+  const t: Stats = { pods: 0, ready: 0, cpu: 0, cpuRequest: 0, cpuLimit: 0, memory: 0, memRequest: 0, memLimit: 0, restarts: 0, oomKilled: 0, alerts: 0 };
+  list.forEach((s) => (Object.keys(t) as Array<keyof Stats>).forEach((k) => (t[k] += s[k])));
+  return t;
+}
+
+function HBars({ rows, unit, color }: { rows: Array<{ key: string; name: string; sub?: string; value: number; href?: string }>; unit: string; color: string }) {
+  const max = Math.max(0, ...rows.map((r) => r.value));
+  if (rows.length === 0) return <div className='thd-muted'>No data.</div>;
+  return (
+    <div className='thd-hlist'>
+      {rows.map((r) => (
+        <div key={r.key} className='thd-hrow'>
+          <div className='thd-hrow__name'>
+            {r.href ? (
+              <a className='thd-link' href={r.href}>
+                {r.name}
+              </a>
+            ) : (
+              r.name
+            )}
+            {r.sub && <div className='thd-hrow__sub'>{r.sub}</div>}
+          </div>
+          <div className='thd-hrow__track'>
+            <div className='thd-hrow__fill' style={{ width: `${max > 0 ? (r.value / max) * 100 : 0}%`, background: color }} />
+          </div>
+          <div className='thd-hrow__value'>{formatValue(r.value, unit)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type SortKey = 'name' | 'cpu' | 'memory' | 'restarts' | 'alerts';
+
+function Overview({ entries, totals, firing }: { entries: AppEntry[]; totals: Stats; firing: number }) {
+  const [sort, setSort] = React.useState<SortKey>('cpu');
+  const top = (f: (s: Stats) => number) =>
+    [...entries]
+      .sort((a, b) => f(b.data!.totals) - f(a.data!.totals))
+      .slice(0, 8)
+      .filter((e) => f(e.data!.totals) > 0)
+      .map((e) => ({ key: appKey(e.app), name: e.app.metadata.name, sub: clusterOf(e), value: f(e.data!.totals), href: appLink(e.app) }));
+  const sorted = [...entries].sort((a, b) =>
+    sort === 'name' ? a.app.metadata.name.localeCompare(b.app.metadata.name) : (b.data!.totals[sort] as number) - (a.data!.totals[sort] as number),
+  );
+  const th = (k: SortKey, label: string, right = false) => (
+    <th className={'thd-sortable' + (right ? ' thd-right' : '')} onClick={() => setSort(k)}>
+      {label} {sort === k && <i className='fa fa-sort-down' />}
+    </th>
+  );
+  const restarting = entries.filter((e) => e.data!.totals.restarts >= 1).length;
+  return (
+    <>
+      <div className='thd-kpis' style={{ gridTemplateColumns: 'repeat(5, minmax(150px, 1fr))' }}>
+        <Kpi label='Pods ready' icon='fa-cubes' value={<>{totals.ready}<span className='thd-kpi__of'> / {totals.pods}</span></>} detail={`${entries.length} applications`} />
+        <Kpi label='CPU' icon='fa-microchip' value={formatValue(totals.cpu, 'cores')} detail={<Usage used={totals.cpu} request={totals.cpuRequest} limit={0} unit='cores' />} />
+        <Kpi label='Memory' icon='fa-memory' value={formatValue(totals.memory, 'bytes')} detail={<Usage used={totals.memory} request={totals.memRequest} limit={0} unit='bytes' />} />
+        <Kpi label='Restarts (1h)' icon='fa-redo' color={totals.restarts ? STATUS.warn : undefined} value={Math.round(totals.restarts)} detail={`${restarting} application${restarting === 1 ? '' : 's'} restarting`} />
+        <Kpi label='Firing alerts' icon='fa-bell' color={firing ? STATUS.bad : undefined} value={firing} detail={`${totals.oomKilled} pods last OOMKilled`} />
+      </div>
+      <div className='thd-grid2'>
+        <div className='thd-card'>
+          <div className='thd-card__head'>
+            <h4 className='thd-card__title'>Top CPU</h4>
+            <span className='thd-card__sub'>current usage, cores</span>
+          </div>
+          <div className='thd-card__body'>
+            <HBars rows={top((s) => s.cpu)} unit='cores' color='var(--s1)' />
+          </div>
+        </div>
+        <div className='thd-card'>
+          <div className='thd-card__head'>
+            <h4 className='thd-card__title'>Top memory</h4>
+            <span className='thd-card__sub'>current working set</span>
+          </div>
+          <div className='thd-card__body'>
+            <HBars rows={top((s) => s.memory)} unit='bytes' color='var(--s1)' />
+          </div>
+        </div>
+      </div>
+      <div className='thd-card thd-card__body--flush'>
+        <table className='thd-table'>
+          <thead>
+            <tr>
+              {th('name', 'Application')}
+              <th>Cluster</th>
+              <th className='thd-right'>Pods</th>
+              {th('cpu', 'CPU (used / request)')}
+              {th('memory', 'Memory (used / request)')}
+              {th('restarts', 'Restarts 1h', true)}
+              {th('alerts', 'Alerts', true)}
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((e) => {
+              const t = e.data!.totals;
+              return (
+                <tr key={appKey(e.app)}>
+                  <td>
+                    <a className='thd-link' href={appLink(e.app)}>
+                      {e.app.metadata.name}
+                    </a>
+                    <div className='thd-muted'>
+                      {e.app.spec.project} · {e.app.spec.destination?.namespace}
+                    </div>
+                  </td>
+                  <td>
+                    <span className='thd-tag'>{clusterOf(e)}</span>
+                  </td>
+                  <td className='thd-right thd-num'>
+                    <span style={{ color: t.ready < t.pods ? STATUS.warn : undefined }}>{t.ready}</span> / {t.pods}
+                  </td>
+                  <td>{t.pods ? <Usage used={t.cpu} request={t.cpuRequest} limit={t.cpuLimit} unit='cores' /> : <span className='thd-muted'>—</span>}</td>
+                  <td>{t.pods ? <Usage used={t.memory} request={t.memRequest} limit={t.memLimit} unit='bytes' /> : <span className='thd-muted'>—</span>}</td>
+                  <td className='thd-right thd-num' style={{ color: t.restarts >= 1 ? STATUS.warn : undefined }}>
+                    {Math.round(t.restarts)}
+                  </td>
+                  <td className='thd-right thd-num' style={{ color: t.alerts ? STATUS.bad : undefined }}>
+                    {t.alerts || '—'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+// Every alert of every visible application. Namespace-level alerts shared by
+// several applications are listed once.
+function FleetAlerts({ entries }: { entries: AppEntry[] }) {
+  const seen = new Map<string, { alert: Alert; apps: Application[] }>();
+  entries.forEach((e) =>
+    e.data!.alerts.forEach((a) => {
+      const key = a.name + '|' + Object.entries(a.labels).sort().join(',');
+      const x = seen.get(key);
+      x ? x.apps.push(e.app) : seen.set(key, { alert: a, apps: [e.app] });
+    }),
+  );
+  const groups = new Map<string, Array<{ alert: Alert; apps: Application[] }>>();
+  [...seen.values()].forEach((x) => {
+    const k = x.apps.map((a) => a.metadata.name).join(', ');
+    groups.set(k, [...(groups.get(k) || []), x]);
+  });
+  if (seen.size === 0) return <Empty icon='fa-check-circle'>No firing or pending alerts in the visible applications.</Empty>;
+  return (
+    <div className='thd-stack'>
+      {[...groups.entries()].map(([names, list]) => (
+        <div key={names}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+            {list[0].apps.map((a) => (
+              <a key={appKey(a)} className='thd-link' href={appLink(a)}>
+                {a.metadata.name}
+              </a>
+            ))}
+            <span className='thd-muted'>
+              {list.length} alert{list.length === 1 ? '' : 's'}
+            </span>
+          </div>
+          <AlertsTable alerts={list.map((x) => x.alert)} app={list[0].apps[0]} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Requested but unused capacity: what requests reserve on the nodes beyond
+// current use. A current snapshot; each app's Rightsizing tab looks at p95
+// over days.
+function Efficiency({ entries, totals }: { entries: AppEntry[]; totals: Stats }) {
+  const idle = (f: (s: Stats) => [number, number]) => (e: AppEntry) => Math.max(0, f(e.data!.totals)[1] - f(e.data!.totals)[0]);
+  const idleCPU = idle((s) => [s.cpu, s.cpuRequest]);
+  const idleMem = idle((s) => [s.memory, s.memRequest]);
+  const rows = (fn: (e: AppEntry) => number) =>
+    [...entries]
+      .sort((a, b) => fn(b) - fn(a))
+      .filter((e) => fn(e) > 0)
+      .slice(0, 12)
+      .map((e) => ({ key: appKey(e.app), name: e.app.metadata.name, sub: clusterOf(e), value: fn(e), href: appLink(e.app) }));
+  const noRequests = entries.filter((e) => e.data!.totals.pods > 0 && (e.data!.totals.cpuRequest === 0 || e.data!.totals.memRequest === 0));
+  return (
+    <>
+      <div className='thd-kpis' style={{ gridTemplateColumns: 'repeat(3, minmax(150px, 1fr))' }}>
+        <Kpi
+          label='CPU requested, unused'
+          icon='fa-microchip'
+          value={formatValue(Math.max(0, totals.cpuRequest - totals.cpu), 'cores')}
+          detail={totals.cpuRequest ? `${Math.round((totals.cpu / totals.cpuRequest) * 100)}% of requested CPU in use` : 'no CPU requests'}
+        />
+        <Kpi
+          label='Memory requested, unused'
+          icon='fa-memory'
+          value={formatValue(Math.max(0, totals.memRequest - totals.memory), 'bytes')}
+          detail={totals.memRequest ? `${Math.round((totals.memory / totals.memRequest) * 100)}% of requested memory in use` : 'no memory requests'}
+        />
+        <Kpi
+          label='Apps without requests'
+          icon='fa-question-circle'
+          color={noRequests.length ? STATUS.warn : undefined}
+          value={noRequests.length}
+          detail={noRequests.slice(0, 3).map((e) => e.app.metadata.name).join(', ') || 'every app sets CPU and memory requests'}
+        />
+      </div>
+      <div className='thd-grid2'>
+        <div className='thd-card'>
+          <div className='thd-card__head'>
+            <h4 className='thd-card__title'>Unused CPU requests</h4>
+            <span className='thd-card__sub'>request − current use</span>
+          </div>
+          <div className='thd-card__body'>
+            <HBars rows={rows(idleCPU)} unit='cores' color='var(--s1)' />
+          </div>
+        </div>
+        <div className='thd-card'>
+          <div className='thd-card__head'>
+            <h4 className='thd-card__title'>Unused memory requests</h4>
+            <span className='thd-card__sub'>request − current working set</span>
+          </div>
+          <div className='thd-card__body'>
+            <HBars rows={rows(idleMem)} unit='bytes' color='var(--s1)' />
+          </div>
+        </div>
+      </div>
+      <div className='thd-muted'>A snapshot of the current use. Open an application's Metrics view, Rightsizing tab, for recommendations from p95 use over up to 30 days.</div>
+    </>
+  );
+}
+
+// The Thanos setup, read through the first visible application (the stores
+// and label values are the same whichever application asks).
+function FleetThanos({ entries }: { entries: AppEntry[] }) {
+  const probe = entries[0]?.app;
+  const state = useLoad(`fleet-thanos|${probe ? appKey(probe) : ''}`, () => (probe ? fetchThanos(probe) : Promise.reject(new Error('No application to ask through.'))), 60_000);
+  if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what='Thanos status' />;
+  const values = [...new Set(entries.map((e) => e.data!.cluster.value))];
+  return <ThanosView d={state.data} reload={state} clusters={values} />;
+}

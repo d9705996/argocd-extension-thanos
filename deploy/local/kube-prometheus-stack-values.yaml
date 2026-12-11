@@ -1,0 +1,47 @@
+# kube-prometheus-stack values for local development: one Prometheus with a
+# Thanos sidecar, no Grafana / Alertmanager (ALERTS series don't need them).
+grafana:
+  enabled: false
+alertmanager:
+  enabled: false
+
+prometheus:
+  # Headless service the Thanos Query in thanos-query.yaml discovers the
+  # sidecar through (kube-prometheus-stack-thanos-discovery).
+  thanosService:
+    enabled: true
+  prometheusSpec:
+    replicas: 1
+    retention: 2d
+    scrapeInterval: 30s
+    # Thanos tells clusters apart by this external label (CLUSTER_LABEL).
+    # "in-cluster" is how Argo CD names its own cluster, so no CLUSTERS
+    # mapping is needed for local apps.
+    externalLabels:
+      cluster: in-cluster
+    # Thanos sidecar: serves the data (and the rules / alerts API) to Thanos
+    # Query over gRPC. Without objectStorageConfig nothing is uploaded.
+    # (Must not be empty: the chart treats "thanos: {}" as disabled.)
+    thanos:
+      logLevel: info
+    # Pick up every ServiceMonitor / rule (e.g. the podinfo demo's).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 400Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+
+# minikube: these control plane endpoints are not reachable; their alerts
+# would only be noise in the demo.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

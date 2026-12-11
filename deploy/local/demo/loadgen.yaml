@@ -1,0 +1,38 @@
+# Steady traffic to the podinfo demo apps, so the HTTP panels have data.
+# Not part of any Argo CD application.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loadgen
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loadgen
+  namespace: loadgen
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: loadgen }
+  template:
+    metadata:
+      labels: { app: loadgen }
+    spec:
+      containers:
+        - name: loadgen
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              while true; do
+                for i in 1 2 3 4 5; do
+                  wget -q -O /dev/null -T 3 http://podinfo.podinfo:9898/ || true
+                  wget -q -O /dev/null -T 3 http://podinfo-faulty.podinfo-faulty:9898/ || true
+                done
+                wget -q -O /dev/null -T 3 http://podinfo.podinfo:9898/delay/1 || true
+                sleep 1
+              done
+          resources:
+            requests: { cpu: 10m, memory: 8Mi }
+            limits: { cpu: 50m, memory: 32Mi }

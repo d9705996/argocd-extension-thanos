@@ -1,0 +1,58 @@
+# Demo applications on the second local cluster. hack/edge-cluster.sh
+# replaces EDGE_SERVER with that cluster's API server URL.
+#
+# podinfo-edge names its destination ("edge-1"): the backend uses the name as
+# the cluster label value directly.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: podinfo-edge
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://stefanprodan.github.io/podinfo
+    chart: podinfo
+    targetRevision: "*"
+    helm:
+      valuesObject:
+        replicaCount: 2
+        resources:
+          requests: { cpu: 100m, memory: 32Mi }
+          limits: { memory: 96Mi }
+        serviceMonitor:
+          enabled: true
+          interval: 30s
+  destination:
+    name: edge-1
+    namespace: podinfo-edge
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]
+---
+# podinfo-oom addresses the cluster by URL, which the backend maps to the
+# label value through CLUSTERS. Its memory limit is below what podinfo
+# needs, so it is OOM-killed and crash-loops: restarts, OOM kills and (after
+# ~15 minutes) KubePodCrashLooping alerts from the edge cluster's rules.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: podinfo-oom
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://stefanprodan.github.io/podinfo
+    chart: podinfo
+    targetRevision: "*"
+    helm:
+      valuesObject:
+        resources:
+          requests: { cpu: 10m, memory: 6Mi }
+          limits: { memory: 6Mi }
+  destination:
+    server: EDGE_SERVER
+    namespace: podinfo-oom
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]

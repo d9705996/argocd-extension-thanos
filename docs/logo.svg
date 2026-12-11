@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="argocd-extension-thanos">
+  <!-- Argo CD palette: orange #EF7B4D, navy #0F2733, synced green #18BE94 -->
+  <!-- reconcile ring (like Argo CD's sync icon) -->
+  <g fill="none" stroke="#18BE94" stroke-width="8" stroke-linecap="round">
+    <path d="M 21 50 A 45 45 0 0 1 97 27"/>
+    <path d="M 107 78 A 45 45 0 0 1 31 101"/>
+  </g>
+  <g fill="#18BE94" stroke="#18BE94" stroke-width="3" stroke-linejoin="round">
+    <path d="M 108 17 L 107 41 L 86 30 Z"/>
+    <path d="M 20 111 L 21 87 L 42 98 Z"/>
+  </g>
+  <!-- metrics panel: flat Argo orange with a navy outline -->
+  <rect x="32" y="34" width="64" height="60" rx="10" fill="none" stroke="#FFFFFF" stroke-width="12"/>
+  <rect x="32" y="34" width="64" height="60" rx="10" fill="#EF7B4D" stroke="#0F2733" stroke-width="6"/>
+  <path d="M64 37 H86 A7 7 0 0 1 93 44 V84 A7 7 0 0 1 86 91 H64 Z" fill="#E0663A"/>
+  <!-- time series with a sync marker -->
+  <path d="M73 46 V82" stroke="#0F2733" stroke-width="3" stroke-dasharray="4 4" stroke-linecap="round"/>
+  <path d="M42 76 L52 64 L61 70 L73 54 L82 60 L88 50" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

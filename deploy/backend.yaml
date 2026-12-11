@@ -1,0 +1,162 @@
+# Backend for the Thanos Argo CD extension. Deploy into the Argo CD namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: thanos-argocd-backend
+  namespace: argocd
+---
+# The backend only reads Argo CD Applications. Metrics come from Thanos, so it
+# needs no access to workloads or to any other cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: thanos-argocd-backend
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: thanos-argocd-backend
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: thanos-argocd-backend
+subjects:
+  - kind: ServiceAccount
+    name: thanos-argocd-backend
+    namespace: argocd
+---
+# Extra chart panels (optional), see README "Custom panels". Every expression
+# must use $scope, so it stays within the application's cluster and namespaces.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: thanos-argocd-panels
+  namespace: argocd
+data:
+  panels.json: |
+    {"panels": []}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-argocd-backend
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: thanos-argocd-backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: thanos-argocd-backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: thanos-argocd-backend
+    spec:
+      serviceAccountName: thanos-argocd-backend
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backend
+          image: ghcr.io/kazmkorkmaz/argocd-extension-thanos/backend:v0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Thanos Query (or Query Frontend). Any Prometheus-compatible API
+            # works; Thanos-only features then show as unavailable.
+            - name: THANOS_URL
+              value: http://thanos-query.monitoring.svc.cluster.local:9090
+            # Optional: link "Open in Thanos" to this (browser-reachable) URL.
+            - name: THANOS_UI_URL
+              value: ""
+            # Optional auth / multi-tenancy:
+            # THANOS_TOKEN_FILE (bearer token file), THANOS_CA_FILE,
+            # THANOS_HEADERS="THANOS-TENANT=team-a" or "X-Scope-OrgID=team-a".
+            #
+            # External label that names the cluster in Thanos. Empty: one
+            # cluster only (apps on other clusters get HTTP 501).
+            - name: CLUSTER_LABEL
+              value: cluster
+            # Label value per Argo CD cluster, when it differs from the Argo CD
+            # cluster name: "<cluster name or server URL>=<label value>,...".
+            # Destinations given by server URL need an entry (except Argo CD's
+            # own cluster).
+            - name: CLUSTERS
+              value: ""
+            # The cluster this backend runs in, as Argo CD destinations name it.
+            - name: ALLOWED_CLUSTER_URLS
+              value: https://kubernetes.default.svc
+            - name: ALLOWED_CLUSTER_NAMES
+              value: in-cluster
+            - name: PANELS_FILE
+              value: /etc/thanos-argocd/panels.json
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              # Cluster snapshots hold one value per pod and metric.
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: panels
+              mountPath: /etc/thanos-argocd
+              readOnly: true
+      volumes:
+        - name: panels
+          configMap:
+            name: thanos-argocd-panels
+            optional: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-argocd-backend
+  namespace: argocd
+spec:
+  selector:
+    app.kubernetes.io/name: thanos-argocd-backend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# The backend trusts the Argocd-* headers set by argocd-server's proxy, so only
+# argocd-server may reach it. (Needs a CNI that enforces NetworkPolicy.)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: thanos-argocd-backend
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: thanos-argocd-backend
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argocd-server
+      ports:
+        - port: 8080

@@ -1,0 +1,47 @@
+# kube-prometheus-stack values for the second local cluster ("edge-1", see
+# hack/edge-cluster.sh): its own Prometheus with a Thanos sidecar, exposed on
+# a NodePort so the Thanos Query of the main cluster can read it, the way a
+# central Thanos reads the sidecars of remote clusters.
+grafana:
+  enabled: false
+alertmanager:
+  enabled: false
+nodeExporter:
+  enabled: false   # no panel needs it; keeps the small cluster light
+
+prometheus:
+  # Sidecar gRPC on <edge node IP>:30901 (StoreAPI: series, rules, alerts).
+  thanosServiceExternal:
+    enabled: true
+    type: NodePort
+    nodePort: 30901
+    httpNodePort: 30902
+  prometheusSpec:
+    replicas: 1
+    retention: 2d
+    scrapeInterval: 30s
+    # This cluster's value of the cluster label (CLUSTER_LABEL). Argo CD
+    # knows the cluster under the same name, so apps that name their
+    # destination need no CLUSTERS entry.
+    externalLabels:
+      cluster: edge-1
+    thanos:
+      logLevel: info
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 50m, memory: 300Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

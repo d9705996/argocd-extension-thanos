@@ -1,0 +1,37 @@
+# Argo CD Helm values (chart argo/argo-cd) to enable the Thanos extension.
+# Merge into your own values. Install the backend first:
+#   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-thanos//deploy?ref=v0.1.0"
+configs:
+  params:
+    # Required for the /extensions/thanos/* proxy to the backend.
+    server.enable.proxy.extension: true
+  cm:
+    extension.config: |
+      extensions:
+        - name: thanos
+          backend:
+            # Long-range queries (rightsizing over 30 days) can take a while.
+            connectionTimeout: 5s
+            idleConnectionTimeout: 60s
+            services:
+              - url: http://thanos-argocd-backend.argocd.svc.cluster.local:8080
+  rbac:
+    # Who may use the extension. Its data is further limited to applications
+    # the user can already see.
+    policy.csv: |
+      p, role:admin, extensions, invoke, thanos, allow
+      p, role:readonly, extensions, invoke, thanos, allow
+
+server:
+  # The UI bundle, downloaded at startup by argocd-extension-installer.
+  extensions:
+    enabled: true
+    extensionList:
+      - name: extension-thanos
+        env:
+          - name: EXTENSION_NAME
+            value: thanos
+          - name: EXTENSION_URL
+            value: https://github.com/kazmkorkmaz/argocd-extension-thanos/releases/download/v0.1.0/extension-thanos.tar
+          - name: EXTENSION_CHECKSUM_URL
+            value: https://github.com/kazmkorkmaz/argocd-extension-thanos/releases/download/v0.1.0/checksums.txt

@@ -1,0 +1,33 @@
+{
+  "panels": [
+    {
+      "id": "http-rps",
+      "title": "HTTP requests",
+      "unit": "reqps",
+      "agg": "sum",
+      "impact": true,
+      "expr": "sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods}[$rate]))"
+    },
+    {
+      "id": "http-errors",
+      "title": "HTTP 5xx ratio",
+      "description": "Share of requests answered with a 5xx status.",
+      "unit": "percent",
+      "agg": "max",
+      "impact": true,
+      "better": "lower",
+      "expr": "sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$rate])) / sum by (namespace, pod) (rate(http_request_duration_seconds_count{$scope,$pods}[$rate]))",
+      "impactExpr": "sum(rate(http_request_duration_seconds_count{$scope,$pods,status=~\"5..\"}[$window])) / sum(rate(http_request_duration_seconds_count{$scope,$pods}[$window]))"
+    },
+    {
+      "id": "http-p95",
+      "title": "HTTP latency p95",
+      "unit": "seconds",
+      "agg": "max",
+      "impact": true,
+      "better": "lower",
+      "expr": "histogram_quantile(0.95, sum by (namespace, pod, le) (rate(http_request_duration_seconds_bucket{$scope,$pods}[$rate])))",
+      "impactExpr": "histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{$scope,$pods}[$window])))"
+    }
+  ]
+}
