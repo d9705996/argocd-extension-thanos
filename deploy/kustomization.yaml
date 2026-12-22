@@ -1,10 +1,10 @@
 # Backend of the Thanos Argo CD extension, in the argocd namespace:
-#   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-thanos//deploy?ref=v0.1.0"
+#   kubectl apply -k "https://github.com/d9705996/argocd-extension-thanos//deploy?ref=v0.1.0"
 # Then set THANOS_URL (and CLUSTER_LABEL / CLUSTERS for several clusters), see README.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - backend.yaml
 images:
-  - name: ghcr.io/kazmkorkmaz/argocd-extension-thanos/backend
+  - name: ghcr.io/d9705996/argocd-extension-thanos/backend
     newTag: v0.1.0

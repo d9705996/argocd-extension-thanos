@@ -139,7 +139,7 @@ Needs Thanos Query (or Query Frontend) reachable from the Argo CD namespace, wit
 **1. Backend** (into the `argocd` namespace):
 
 ```bash
-kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-thanos//deploy?ref=v0.1.0"
+kubectl apply -k "https://github.com/d9705996/argocd-extension-thanos//deploy?ref=v0.1.0"
 kubectl -n argocd set env deploy/thanos-argocd-backend \
   THANOS_URL=http://thanos-query.monitoring.svc:9090 \
   CLUSTERS="https://10.0.0.9:6443=edge-1"      # only where the label value is not the Argo CD cluster name
@@ -159,7 +159,7 @@ Without Helm, make the same changes by hand:
 - `argocd-cmd-params-cm`: `server.enable.proxy.extension: "true"`
 - `argocd-cm`: the `extension.config` block from `argocd-values.yaml`
 - `argocd-rbac-cm`: `p, <role>, extensions, invoke, thanos, allow`
-- UI bundle: extract [`extension-thanos.tar`](https://github.com/kazmkorkmaz/argocd-extension-thanos/releases) into `/tmp/extensions/` of argocd-server (for example with an init container running [argocd-extension-installer](https://github.com/argoproj-labs/argocd-extension-installer)).
+- UI bundle: extract [`extension-thanos.tar`](https://github.com/d9705996/argocd-extension-thanos/releases) into `/tmp/extensions/` of argocd-server (for example with an init container running [argocd-extension-installer](https://github.com/argoproj-labs/argocd-extension-installer)).
 
 Reload the Argo CD UI: applications get a Metrics status panel, view and resource tab, and the sidebar a "Metrics" page.
 
@@ -172,12 +172,9 @@ Reload the Argo CD UI: applications get a Metrics status panel, view and resourc
 
 ## Releasing (maintainers)
 
-```bash
-bash hack/release.sh v0.1.0          # builds the UI bundle, checksums and the backend image
-bash hack/release.sh v0.1.0 --push   # also pushes the image (after: docker login ghcr.io)
-```
+Run `node hack/release-version.js update v1.2.3`, review and merge the version updates, then tag the merged commit with the same version and push the tag. The release workflow validates versions and tests, builds the multi-architecture backend image, and publishes the UI archive and checksum together.
 
-Then tag `v0.1.0`, create a GitHub release from the tag and attach `ui/dist/extension-thanos.tar` and `ui/dist/checksums.txt`. Make the `backend` package on ghcr.io public once. Bump the version in `deploy/kustomization.yaml`, `deploy/backend.yaml`, `deploy/argocd-values.yaml` and the README.
+The backend package on ghcr.io must be public for unauthenticated pulls. For local builds, `bash hack/release.sh v0.1.0` builds the image and UI without publishing them.
 
 ## Security model
 
