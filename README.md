@@ -37,7 +37,7 @@ browser ──► argocd-server ──(proxy extension, RBAC checked)──► t
             /extensions/thanos/api/v1/...                       reads the Application       (PromQL)
 ```
 
-Why a backend: Thanos usually holds every cluster's metrics, so a user who may see one application must not be able to query all of them. The browser never sends PromQL. The backend reads the `Application` named in the `Argocd-Application-Name` header and builds every query itself, limited to the application's cluster (label value), namespaces and pods.
+Why a backend: Thanos usually holds every cluster's metrics. The browser never sends PromQL. The backend reads the `Application` named in the `Argocd-Application-Name` header and builds queries using the application's cluster (label value), namespaces and pods. Operators must treat custom panels as trusted configuration, as described in the security model below.
 
 ## How applications map to metrics
 
@@ -49,6 +49,20 @@ Why a backend: Thanos usually holds every cluster's metrics, so a user who may s
 The built-in panels use cAdvisor and kube-state-metrics, as [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack) scrapes them.
 
 Queries ask Thanos for deduplication (`dedup=true`), partial responses (`partial_response=true`, shown as "partial data") and downsampled data where it fits (`max_source_resolution=auto`). Against plain Prometheus or Mimir these parameters are ignored and the Thanos tab says the stores endpoint is unavailable.
+
+### Mimir and OpenTelemetry labels
+
+For Mimir using OpenTelemetry Kubernetes label names and Grafana-managed alert state history, set:
+
+```text
+K8S_LABEL_STYLE=otel
+CLUSTER_LABEL=k8s_cluster_name
+ALERT_SOURCE=grafana
+```
+
+The built-in queries then use `k8s_namespace_name`, `k8s_pod_name` and `k8s_container_name`. Custom panel expressions must use the source's actual label names; `$scope` and `$pods` supply the configured selectors. The defaults remain `K8S_LABEL_STYLE=prometheus` (`namespace`, `pod`, `container`) and `ALERT_SOURCE=prometheus`.
+
+The Grafana alert source reads `GRAFANA_ALERTS` state-history metrics. Current alerts include active `alerting` and `pending` instances; firing history and sync impact include `alerting` only. Samples must have value 1. No Data and Error states are not presented as firing conditions. Queries only cover alerts carrying the selected cluster and application namespace labels; clusterless and namespaceless alerts are not shown. Start times, annotations and runbook links are not available from this metric. Missing samples cannot establish that state-history remote write is healthy; a missing sync-impact result is not reported as zero.
 
 ### Custom panels
 
@@ -71,7 +85,7 @@ Add charts with a ConfigMap (`thanos-argocd-panels`, key `panels.json`, mounted 
 ```
 
 - Ratios: a series with no samples is missing, not 0. Write `(errors or 0 * total) / total` (as above), so a pod without errors shows 0% and Sync impact can say "improved".
-- `expr` returns one series per pod (`by (namespace, pod)`); the backend groups them by workload with `agg` (`sum`, `max` or `avg`). Series without a `pod` label are shown as they are.
+- `expr` returns one series per pod (`by (namespace, pod)`, or `by (k8s_namespace_name, k8s_pod_name)` with `K8S_LABEL_STYLE=otel`); the backend groups them by workload with `agg` (`sum`, `max` or `avg`). Series without a pod label are shown as they are.
 - Placeholders: `$scope` (cluster and namespace matchers, **required** in every expression), `$pods` (the application's or selected workload's pods), `$rate` (a `rate()` window suited to the step), `$window` (sync impact window), `$app` (application name).
 - `unit`: `cores`, `bytes`, `Bps`, `reqps`, `seconds`, `percent` (0..1) or `count`.
 - `impact: true` adds the panel to Sync impact; `better` (`lower` / `higher`) decides what counts as a regression. `impactExpr` replaces the default (`avg_over_time(<agg>(expr)[$window:])`) when an average of the chart is not the right number (ratios, quantiles).
@@ -181,8 +195,8 @@ The backend package on ghcr.io must be public for unauthenticated pulls. For loc
 Argo CD authenticates the user and checks `get` on the application and `invoke` on the `thanos` extension before it forwards a request. The backend then:
 
 - serves only the application named in the header, read from the cluster, and resolves its cluster from the Application's destination;
-- builds every query itself: the user picks a panel, a range and optionally one of the application's workloads or pods (anything else is rejected with 403), never PromQL;
-- limits every query to the application's cluster label value, namespaces and pod name patterns. Custom panels must use `$scope`, which the backend checks at startup. Namespace-wide alerts and pods of other workloads with matching generated names in the same namespaces are the limits of this scoping;
+- builds queries from built-in panels or operator-supplied custom panel expressions: the user picks a panel, a range and optionally one of the application's workloads or pods (anything else is rejected with 403), never PromQL;
+- loads a shared cluster-wide snapshot and filters the response by the application's namespaces and workloads. Built-in chart and history queries use the application's cluster label value and namespaces and, where applicable, pod name patterns. Custom panel expressions are trusted operator configuration: the startup check only verifies that `$scope` appears, not that every selector uses it or that the expression is confined to that scope. Namespace-wide alerts and pods of other workloads with matching generated names in the same namespaces are also scoping limits;
 - returns Thanos infrastructure metadata (store endpoints, their external labels and time ranges, cluster label values) to anyone who may invoke the extension for at least one application;
 - needs no Kubernetes access beyond `get` on Applications, and no credentials for other clusters;
 - trusts the `Argocd-*` headers, so it **must only be reachable from argocd-server**. The included NetworkPolicy enforces this when your CNI supports it.
@@ -193,7 +207,7 @@ Argo CD authenticates the user and checks `get` on the application and `invoke` 
 - Where the container runtime reports cAdvisor usage only per pod (no `container` label, e.g. cri-dockerd on cgroup v2 as in the local minikube), charts and the summary fall back to the pod cgroup; Rightsizing can then size only single-container pods, and the network panels may stay empty.
 - Rightsizing suggests requests from usage only; it does not know about startup peaks shorter than the subquery resolution (5 minutes and more).
 - Sync impact compares averages of two windows; it does not separate the sync from traffic changes at the same time. Long windows on busy apps are more reliable.
-- Not yet tested against Thanos Query Frontend with sharding, multi-tenant Receive, or Mimir.
+- Not yet tested against Thanos Query Frontend with sharding or multi-tenant Receive. Mimir compatibility depends on the deployment's metric and alert-state label conventions.
 
 ## License
 

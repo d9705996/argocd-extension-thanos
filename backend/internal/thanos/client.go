@@ -217,7 +217,7 @@ func (c *Client) post(ctx context.Context, path string, form url.Values, out any
 	return c.do(req, out)
 }
 
-func (c *Client) do(req *http.Request, out any) ([]string, error) {
+func (c *Client) do(req *http.Request, out any) (_ []string, resultErr error) {
 	select {
 	case c.limiter <- struct{}{}:
 		defer func() { <-c.limiter }()
@@ -239,7 +239,11 @@ func (c *Client) do(req *http.Request, out any) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close metrics response: %w", err))
+		}
+	}()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, ErrNotFound
 	}

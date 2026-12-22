@@ -49,7 +49,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	panels, err := metrics.LoadPanels(os.Getenv("PANELS_FILE"))
+	labels, err := metrics.LabelsFor(os.Getenv("K8S_LABEL_STYLE"))
+	if err != nil {
+		return err
+	}
+	alertSource := os.Getenv("ALERT_SOURCE")
+	if alertSource != "" && alertSource != "prometheus" && alertSource != "grafana" {
+		return errors.New("ALERT_SOURCE must be prometheus or grafana")
+	}
+	grafanaAlerts := alertSource == "grafana"
+	panels, err := metrics.LoadPanelsFor(os.Getenv("PANELS_FILE"), labels, grafanaAlerts)
 	if err != nil {
 		return err
 	}
@@ -71,14 +80,17 @@ func run(log *slog.Logger) error {
 		Values:     values,
 	}
 
+	q := metrics.WithLabels(tc, labels)
 	s := &server.Server{
-		Kube:        kc,
-		Thanos:      tc,
-		Clusters:    clusters,
-		Panels:      panels,
-		Snapshots:   &metrics.Snapshots{Q: tc, ClusterLabel: clusters.Label, TTL: durationEnv("SNAPSHOT_TTL", 20*time.Second)},
-		ThanosUIURL: safeURL(os.Getenv("THANOS_UI_URL")),
-		Log:         log,
+		Kube:          kc,
+		Thanos:        q,
+		Clusters:      clusters,
+		Labels:        labels,
+		GrafanaAlerts: grafanaAlerts,
+		Panels:        panels,
+		Snapshots:     &metrics.Snapshots{Q: q, ClusterLabel: clusters.Label, Labels: labels, GrafanaAlerts: grafanaAlerts, TTL: durationEnv("SNAPSHOT_TTL", 20*time.Second)},
+		ThanosUIURL:   safeURL(os.Getenv("THANOS_UI_URL")),
+		Log:           log,
 	}
 	ids := make([]string, len(panels))
 	for i, p := range panels {

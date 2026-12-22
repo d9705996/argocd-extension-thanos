@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,6 +39,7 @@ type fakeThanos struct {
 	instant []rule
 	ranges  []rangeRule
 	get     map[string]string
+	fail    string
 }
 
 type rule struct {
@@ -54,6 +56,9 @@ func (f *fakeThanos) Query(_ context.Context, expr string, _ time.Time) ([]thano
 	f.mu.Lock()
 	f.queries = append(f.queries, expr)
 	f.mu.Unlock()
+	if f.fail != "" && strings.Contains(expr, f.fail) {
+		return nil, nil, errors.New("metrics source unavailable")
+	}
 	for _, r := range f.instant {
 		if strings.Contains(expr, r.contains) {
 			return r.samples, nil, nil
@@ -206,6 +211,84 @@ func TestSummary(t *testing.T) {
 	get(t, s, "/api/v1/summary", "argocd:shop", &resp)
 	if len(th.queries) != n {
 		t.Errorf("snapshot not cached: %d new queries", len(th.queries)-n)
+	}
+}
+
+func TestOTelGrafanaQueriesAndResults(t *testing.T) {
+	th := &fakeThanos{
+		instant: []rule{
+			{"kube_pod_status_ready", []thanos.Sample{sample(1, "k8s_namespace_name", "shop", "k8s_pod_name", "web-5d4f7c9b8-aaaaa")}},
+			{"GRAFANA_ALERTS", []thanos.Sample{
+				sample(1, "alertname", "Firing", "grafana_alertstate", "alerting", "alertstate", "firing", "k8s_namespace_name", "shop", "k8s_pod_name", "web-5d4f7c9b8-aaaaa"),
+				sample(1, "alertname", "Pending", "grafana_alertstate", "pending", "alertstate", "firing", "k8s_namespace_name", "shop", "k8s_deployment_name", "web"),
+			}},
+		},
+		ranges: []rangeRule{
+			{"container_cpu_usage_seconds_total", []thanos.Series{{Metric: map[string]string{"k8s_namespace_name": "shop", "k8s_pod_name": "web-5d4f7c9b8-aaaaa"}, Points: [][2]float64{{1, 0.1}}}}},
+			{"GRAFANA_ALERTS", []thanos.Series{{Metric: map[string]string{"alertname": "Firing", "k8s_namespace_name": "shop", "k8s_pod_name": "web-5d4f7c9b8-aaaaa"}, Points: [][2]float64{{1, 1}}}}},
+		},
+	}
+	labels, err := metrics.LabelsFor("otel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panels, err := metrics.LoadPanelsFor("", labels, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(th)
+	s.Clusters.Label = "k8s_cluster_name"
+	s.Labels, s.GrafanaAlerts, s.Panels = labels, true, panels
+	s.Thanos = metrics.WithLabels(th, labels)
+	s.Snapshots = &metrics.Snapshots{Q: s.Thanos, ClusterLabel: s.Clusters.Label, Labels: labels, GrafanaAlerts: true, Now: func() time.Time { return now }}
+
+	var summary SummaryResponse
+	if code := get(t, s, "/api/v1/summary", "argocd:shop", &summary); code != 200 {
+		t.Fatalf("summary status %d", code)
+	}
+	if summary.Totals.Ready != 1 || summary.Totals.Alerts != 1 || len(summary.Alerts) != 2 {
+		t.Fatalf("summary %+v", summary)
+	}
+	for _, a := range summary.Alerts {
+		if a.Name == "Pending" && (a.State != "pending" || a.Workload != "Deployment/shop/web") {
+			t.Fatalf("pending alert %+v", a)
+		}
+	}
+	var chart MetricsResponse
+	if code := get(t, s, "/api/v1/metrics?panel=cpu", "argocd:shop", &chart); code != 200 || len(chart.Lines) != 1 || chart.Lines[0].Name != "Deployment/web" {
+		t.Fatalf("chart status %d, response %+v", code, chart)
+	}
+	var alerts AlertsResponse
+	if code := get(t, s, "/api/v1/alerts", "argocd:shop", &alerts); code != 200 || len(alerts.Timeline) != 1 || alerts.Timeline[0].Workload != "Deployment/shop/web" {
+		t.Fatalf("alerts status %d, response %+v", code, alerts)
+	}
+	var snapshotAlert, historyAlert, chartExecuted bool
+	for _, q := range th.queries {
+		if q == chart.Query {
+			chartExecuted = true
+		}
+		if strings.Contains(q, "GRAFANA_ALERTS") && strings.Contains(q, `grafana_alertstate=~"alerting|pending"`) && strings.Contains(q, "== 1") {
+			snapshotAlert = true
+		}
+		if strings.Contains(q, "GRAFANA_ALERTS") && strings.Contains(q, `grafana_alertstate="alerting"`) && strings.Contains(q, "== 1") && strings.Contains(q, `k8s_namespace_name=~"shop"`) {
+			historyAlert = true
+		}
+		if strings.Contains(q, "ALERTS_FOR_STATE") {
+			t.Errorf("unexpected Prometheus alert metadata query: %s", q)
+		}
+	}
+	if !snapshotAlert || !historyAlert || !chartExecuted || !strings.Contains(chart.Query, `k8s_cluster_name="prod-eu",k8s_namespace_name=~"shop",k8s_pod_name=~`) {
+		t.Fatalf("snapshot=%t history=%t chart=%s queries=%v", snapshotAlert, historyAlert, chart.Query, th.queries)
+	}
+}
+
+func TestAlertQueryFailureIsNotReportedAsEmpty(t *testing.T) {
+	th := &fakeThanos{fail: "GRAFANA_ALERTS"}
+	s := newTestServer(th)
+	s.GrafanaAlerts = true
+	s.Snapshots.GrafanaAlerts = true
+	if code := get(t, s, "/api/v1/alerts", "argocd:shop", nil); code != http.StatusBadGateway {
+		t.Fatalf("status %d, want bad gateway", code)
 	}
 }
 

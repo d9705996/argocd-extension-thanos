@@ -11,8 +11,8 @@ import (
 )
 
 // Panel is a chart: one PromQL expression returning one series per pod. The
-// backend fills in the placeholders, so a panel can never read outside the
-// application's cluster and namespaces as long as every selector uses $scope:
+// backend fills in the placeholders. Every selector in a trusted custom panel
+// must use $scope to stay within the application's cluster and namespaces:
 //
 //	$scope   cluster and namespace matchers, e.g. cluster="prod",namespace=~"shop"
 //	$pods    pods of the application's workloads (or the selected one)
@@ -112,7 +112,21 @@ var panelID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,40}$`)
 
 // LoadPanels returns the built-in panels plus those of the file, if any.
 func LoadPanels(path string) ([]Panel, error) {
+	return LoadPanelsFor(path, Labels{}, false)
+}
+
+func LoadPanelsFor(path string, labels Labels, grafanaAlerts bool) ([]Panel, error) {
 	panels := DefaultPanels()
+	for i := range panels {
+		panels[i].Expr = labels.RewriteBuiltIn(panels[i].Expr)
+		panels[i].ImpactExpr = labels.RewriteBuiltIn(panels[i].ImpactExpr)
+		for j := range panels[i].Refs {
+			panels[i].Refs[j].Expr = labels.RewriteBuiltIn(panels[i].Refs[j].Expr)
+		}
+		if grafanaAlerts && panels[i].ID == "alerts" {
+			panels[i].ImpactExpr = `count(max_over_time((GRAFANA_ALERTS{$scope,grafana_alertstate="alerting"} == 1)[$window:]))`
+		}
+	}
 	if path == "" {
 		return panels, nil
 	}

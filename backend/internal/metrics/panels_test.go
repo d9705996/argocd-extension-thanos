@@ -49,9 +49,11 @@ func TestStepsAndDurations(t *testing.T) {
 func TestLoadPanels(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "panels.json")
-	os.WriteFile(path, []byte(`{"panels":[
+	if err := os.WriteFile(path, []byte(`{"panels":[
 		{"id":"rps","title":"Requests","unit":"reqps","agg":"sum","expr":"sum by (namespace, pod) (rate(http_requests_total{$scope,$pods}[$rate]))"},
-		{"id":"cpu","title":"CPU","unit":"cores","expr":"sum by (namespace, pod) (x{$scope})"}]}`), 0o600)
+		{"id":"cpu","title":"CPU","unit":"cores","expr":"sum by (namespace, pod) (x{$scope})"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ps, err := LoadPanels(path)
 	if err != nil {
 		t.Fatal(err)
@@ -63,11 +65,15 @@ func TestLoadPanels(t *testing.T) {
 		t.Error("missing file must give the defaults")
 	}
 
-	os.WriteFile(path, []byte(`{"panels":[{"id":"leak","title":"x","unit":"count","expr":"sum(up)"}]}`), 0o600)
+	if err := os.WriteFile(path, []byte(`{"panels":[{"id":"leak","title":"x","unit":"count","expr":"sum(up)"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := LoadPanels(path); err == nil || !strings.Contains(err.Error(), "$scope") {
 		t.Errorf("a panel without $scope must be rejected, got %v", err)
 	}
-	os.WriteFile(path, []byte(`{"panels":[{"id":"Bad id","expr":"x{$scope}"}]}`), 0o600)
+	if err := os.WriteFile(path, []byte(`{"panels":[{"id":"Bad id","expr":"x{$scope}"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := LoadPanels(path); err == nil {
 		t.Error("bad id must be rejected")
 	}

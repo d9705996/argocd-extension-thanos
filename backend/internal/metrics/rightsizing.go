@@ -140,7 +140,7 @@ func Rightsize(ctx context.Context, q Querier, scope Scope, r time.Duration, now
 				}
 				set(row, smp.Value)
 			}
-		}(i, qq.expr, qq.set)
+		}(i, scope.Labels.RewriteBuiltIn(qq.expr), qq.set)
 	}
 	wg.Wait()
 	if firstErr != nil && len(rows) == 0 {

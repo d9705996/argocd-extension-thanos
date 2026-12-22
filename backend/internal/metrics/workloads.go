@@ -63,7 +63,7 @@ func NewWorkload(kind, namespace, name string) (Workload, bool) {
 func Workloads(app *argocd.Application) []Workload {
 	var out []Workload
 	for _, r := range app.Status.Resources {
-		if r.Group != "" && r.Group != "apps" && r.Group != "batch" && !(r.Group == "argoproj.io" && r.Kind == "Rollout") {
+		if r.Group != "" && r.Group != "apps" && r.Group != "batch" && (r.Group != "argoproj.io" || r.Kind != "Rollout") {
 			continue
 		}
 		if w, ok := NewWorkload(r.Kind, r.Namespace, r.Name); ok {
@@ -98,6 +98,7 @@ type Scope struct {
 	Cluster      string // its value
 	Namespaces   []string
 	Workloads    []Workload
+	Labels       Labels
 }
 
 // Matchers is the "$scope" placeholder: cluster and namespace matchers.
@@ -110,7 +111,7 @@ func (s Scope) Matchers() string {
 	for i, n := range s.Namespaces {
 		ns[i] = regexp.QuoteMeta(n)
 	}
-	m = append(m, "namespace=~"+thanos.Quote(strings.Join(ns, "|")))
+	m = append(m, s.Labels.defaults().Namespace+"=~"+thanos.Quote(strings.Join(ns, "|")))
 	return strings.Join(m, ",")
 }
 
@@ -118,7 +119,7 @@ func (s Scope) Matchers() string {
 // With no workloads it matches nothing.
 func (s Scope) PodMatcher() string {
 	if len(s.Workloads) == 0 {
-		return `pod="__none__"`
+		return s.Labels.defaults().Pod + `="__none__"`
 	}
 	set := map[string]bool{}
 	var ps []string
@@ -129,7 +130,7 @@ func (s Scope) PodMatcher() string {
 		}
 	}
 	sort.Strings(ps)
-	return "pod=~" + thanos.Quote(strings.Join(ps, "|"))
+	return s.Labels.defaults().Pod + "=~" + thanos.Quote(strings.Join(ps, "|"))
 }
 
 // ClusterMatcher selects the whole cluster (for the shared snapshot).

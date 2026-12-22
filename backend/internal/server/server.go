@@ -40,14 +40,16 @@ const (
 )
 
 type Server struct {
-	Kube        kube.Getter // Argo CD's cluster: Applications are read here
-	Thanos      metrics.Querier
-	Clusters    ClusterMap
-	Panels      []metrics.Panel
-	Snapshots   *metrics.Snapshots
-	ThanosUIURL string // optional: links "open in Thanos" to this UI
-	Log         *slog.Logger
-	Now         func() time.Time
+	Kube          kube.Getter // Argo CD's cluster: Applications are read here
+	Thanos        metrics.Querier
+	Clusters      ClusterMap
+	Labels        metrics.Labels
+	GrafanaAlerts bool
+	Panels        []metrics.Panel
+	Snapshots     *metrics.Snapshots
+	ThanosUIURL   string // optional: links "open in Thanos" to this UI
+	Log           *slog.Logger
+	Now           func() time.Time
 
 	mu     sync.Mutex
 	impact map[string]metrics.SyncImpact // complete comparisons never change
@@ -65,7 +67,11 @@ type errorBody struct {
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write([]byte("ok")); err != nil {
+			s.Log.Error("write health response", "err", err)
+		}
+	})
 	mux.HandleFunc("GET /api/v1/summary", s.summary)
 	mux.HandleFunc("GET /api/v1/panels", s.panels)
 	mux.HandleFunc("GET /api/v1/metrics", s.metrics)
@@ -111,7 +117,7 @@ func (s *Server) load(w http.ResponseWriter, r *http.Request) (*appCtx, bool) {
 		cluster: c,
 		scope: metrics.Scope{
 			ClusterLabel: s.Clusters.Label, Cluster: c.Value,
-			Namespaces: app.Namespaces(), Workloads: metrics.Workloads(app),
+			Namespaces: app.Namespaces(), Workloads: metrics.Workloads(app), Labels: s.Labels,
 		},
 	}, true
 }
@@ -360,11 +366,18 @@ func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
 		s.thanosFail(w, "alerts", ac, err)
 		return
 	}
+	if snap.AlertError != nil {
+		s.thanosFail(w, "alerts", ac, snap.AlertError)
+		return
+	}
 	end := s.now()
 	step := metrics.StepFor(rng, 480)
 	start := end.Add(-rng).Truncate(step)
 	resp := AlertsResponse{Current: nonNil(metrics.AlertsFor(snap.Alerts, ac.scope)), Timeline: []AlertTimeline{}, Start: start.Unix(), End: end.Unix(), Syncs: []Sync{}, Warnings: nonNil(snap.Warnings)}
 	expr := `ALERTS{` + metrics.Join(ac.scope.Matchers(), `alertstate="firing"`) + `}`
+	if s.GrafanaAlerts {
+		expr = `GRAFANA_ALERTS{` + metrics.Join(ac.scope.Matchers(), `grafana_alertstate="alerting"`) + `} == 1`
+	}
 	series, warnings, err := s.Thanos.QueryRange(r.Context(), expr, start, end, step)
 	if err != nil {
 		s.thanosFail(w, "alert history", ac, err)

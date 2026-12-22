@@ -21,17 +21,25 @@ func TestQueryAndRange(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/api/v1/query":
-			w.Write([]byte(`{"status":"success","warnings":["store x unavailable"],"data":{"resultType":"vector","result":[
+			_, err := w.Write([]byte(`{"status":"success","warnings":["store x unavailable"],"data":{"resultType":"vector","result":[
 				{"metric":{"pod":"a"},"value":[1700000000,"1.5"]},
 				{"metric":{"pod":"b"},"value":[1700000000,"NaN"]}]}}`))
+			if err != nil {
+				t.Error(err)
+			}
 		case "/api/v1/query_range":
-			w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[
+			_, err := w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[
 				{"metric":{"pod":"a"},"values":[[1700000000,"1"],[1700000060,"+Inf"],[1700000120,"2"]]}]}}`))
+			if err != nil {
+				t.Error(err)
+			}
 		case "/api/v1/stores":
 			http.NotFound(w, r)
 		default:
 			w.WriteHeader(400)
-			w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"parse error"}`))
+			if _, err := w.Write([]byte(`{"status":"error","errorType":"bad_data","error":"parse error"}`)); err != nil {
+				t.Error(err)
+			}
 		}
 	}))
 	defer srv.Close()
