@@ -44,11 +44,12 @@ type Alert struct {
 // snapshot serves every application on the cluster, so the global page costs
 // a fixed number of queries per cluster, not per application.
 type Snapshot struct {
-	At       time.Time
-	Pods     map[PodKey]*PodStats
-	Alerts   []Alert
-	Warnings []string
-	Errors   []string // queries that failed (the rest of the snapshot is usable)
+	At         time.Time
+	Pods       map[PodKey]*PodStats
+	Alerts     []Alert
+	Warnings   []string
+	Errors     []string // queries that failed (the rest of the snapshot is usable)
+	AlertError error
 }
 
 type snapQuery struct {
@@ -77,10 +78,12 @@ var snapQueries = []snapQuery{
 
 // Snapshots caches one snapshot per cluster.
 type Snapshots struct {
-	Q            Querier
-	ClusterLabel string
-	TTL          time.Duration
-	Now          func() time.Time
+	Q             Querier
+	ClusterLabel  string
+	Labels        Labels
+	GrafanaAlerts bool
+	TTL           time.Duration
+	Now           func() time.Time
 
 	mu      sync.Mutex
 	entries map[string]*snapEntry
@@ -147,6 +150,7 @@ func (s *Snapshots) load(ctx context.Context, cluster string) (*Snapshot, error)
 			if q.alt != "" {
 				expr = "(" + expr + ") or (" + strings.Replace(q.expr, "%s", Join(sel, q.alt), 1) + ")"
 			}
+			expr = s.Labels.RewriteBuiltIn(expr)
 			samples, warnings, err := s.Q.Query(ctx, expr, time.Time{})
 			mu.Lock()
 			defer mu.Unlock()
@@ -171,38 +175,56 @@ func (s *Snapshots) load(ctx context.Context, cluster string) (*Snapshot, error)
 	}
 	var alerts, forState []thanos.Sample
 	var rules []ruleAlert
-	wg.Add(3)
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		a, warnings, err := s.Q.Query(ctx, "ALERTS{"+sel+"}", time.Time{})
+		expr := "ALERTS{" + sel + "}"
+		if s.GrafanaAlerts {
+			expr = `GRAFANA_ALERTS{` + Join(sel, `grafana_alertstate=~"alerting|pending"`) + `} == 1`
+		}
+		a, warnings, err := s.Q.Query(ctx, expr, time.Time{})
 		mu.Lock()
 		defer mu.Unlock()
 		note("alerts", warnings, err)
+		snap.AlertError = err
 		alerts = a
 	}()
-	go func() {
-		defer wg.Done()
-		a, _, err := s.Q.Query(ctx, "ALERTS_FOR_STATE{"+sel+"}", time.Time{})
-		if err == nil {
-			mu.Lock()
-			forState = a
-			mu.Unlock()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		// Annotations (summary, description, runbook) come from the rules API,
-		// which Thanos Query serves when its stores expose rules. Optional.
-		var d struct {
-			Alerts []ruleAlert `json:"alerts"`
-		}
-		if _, err := s.Q.Get(ctx, "/api/v1/alerts", nil, &d); err == nil {
-			mu.Lock()
-			rules = d.Alerts
-			mu.Unlock()
-		}
-	}()
+	if !s.GrafanaAlerts {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			a, _, err := s.Q.Query(ctx, "ALERTS_FOR_STATE{"+sel+"}", time.Time{})
+			if err == nil {
+				mu.Lock()
+				forState = a
+				mu.Unlock()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			// Optional metadata from the rules API.
+			var d struct {
+				Alerts []ruleAlert `json:"alerts"`
+			}
+			if _, err := s.Q.Get(ctx, "/api/v1/alerts", nil, &d); err == nil {
+				mu.Lock()
+				rules = d.Alerts
+				mu.Unlock()
+			}
+		}()
+	}
 	wg.Wait()
+	if s.GrafanaAlerts {
+		snap.Warnings = append(snap.Warnings, "Grafana alert state may be incomplete if state-history remote write is unavailable; start times, annotations, clusterless and namespaceless alerts are not included")
+		for _, alert := range alerts {
+			switch alert.Metric["grafana_alertstate"] {
+			case "alerting":
+				alert.Metric["alertstate"] = "firing"
+			case "pending":
+				alert.Metric["alertstate"] = "pending"
+			}
+		}
+	}
 	for _, d := range later {
 		for _, smp := range d.samples {
 			if p := snap.Pods[PodKey{smp.Metric["namespace"], smp.Metric["pod"]}]; p != nil {

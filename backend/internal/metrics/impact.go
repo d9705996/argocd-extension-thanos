@@ -65,13 +65,15 @@ func Impact(ctx context.Context, q Querier, panels []Panel, v Vars, h argocd.His
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	var selected []Panel
 	for _, p := range panels {
 		if !p.Impact {
 			continue
 		}
-		m := ImpactMetric{Panel: p.ID, Title: p.Title, Unit: p.Unit, Better: p.Better}
-		idx := len(si.Metrics)
-		si.Metrics = append(si.Metrics, m)
+		selected = append(selected, p)
+		si.Metrics = append(si.Metrics, ImpactMetric{Panel: p.ID, Title: p.Title, Unit: p.Unit, Better: p.Better})
+	}
+	for idx, p := range selected {
 		run := func(vars Vars, at time.Time, set func(*ImpactMetric, *float64)) {
 			defer wg.Done()
 			samples, _, err := q.Query(ctx, p.ImpactQuery(vars), at)

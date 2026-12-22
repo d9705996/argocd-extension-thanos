@@ -74,7 +74,7 @@ func Summarize(snap *Snapshot, scope Scope) Summary {
 			continue
 		}
 		p := snap.Pods[k]
-		byID[w.ID()].Stats.add(p)
+		byID[w.ID()].add(p)
 		out.Totals.add(p)
 	}
 	for _, a := range AlertsFor(snap.Alerts, scope) {
@@ -162,7 +162,7 @@ func hasHashSuffix(rs, deployment string) bool {
 		return false
 	}
 	for _, c := range rs[len(deployment)+1:] {
-		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') {
 			return false
 		}
 	}
