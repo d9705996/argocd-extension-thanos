@@ -1,6 +1,6 @@
 # Argo CD Helm values (chart argo/argo-cd) to enable the Thanos extension.
 # Merge into your own values. Install the backend first:
-#   kubectl apply -k "https://github.com/kazmkorkmaz/argocd-extension-thanos//deploy?ref=v0.1.0"
+#   kubectl apply -k "https://github.com/d9705996/argocd-extension-thanos//deploy?ref=v0.1.0"
 configs:
   params:
     # Required for the /extensions/thanos/* proxy to the backend.
@@ -32,6 +32,6 @@ server:
           - name: EXTENSION_NAME
             value: thanos
           - name: EXTENSION_URL
-            value: https://github.com/kazmkorkmaz/argocd-extension-thanos/releases/download/v0.1.0/extension-thanos.tar
+            value: https://github.com/d9705996/argocd-extension-thanos/releases/download/v0.1.0/extension-thanos.tar
           - name: EXTENSION_CHECKSUM_URL
-            value: https://github.com/kazmkorkmaz/argocd-extension-thanos/releases/download/v0.1.0/checksums.txt
+            value: https://github.com/d9705996/argocd-extension-thanos/releases/download/v0.1.0/checksums.txt

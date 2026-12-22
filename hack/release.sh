@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:?usage: release.sh <version> [--push]}"
 PUSH="${2:-}"
-IMAGE="ghcr.io/kazmkorkmaz/argocd-extension-thanos/backend"
+IMAGE="ghcr.io/d9705996/argocd-extension-thanos/backend"
 
 echo "==> UI bundle"
 (cd "$ROOT/ui" && npm ci --no-fund --no-audit && npm run typecheck && npm run package)
