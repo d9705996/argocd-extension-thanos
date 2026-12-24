@@ -159,7 +159,7 @@ Needs Thanos Query (or Query Frontend) reachable from the Argo CD namespace, wit
 **1. Backend** (into the `argocd` namespace):
 
 ```bash
-kubectl apply -k "https://github.com/d9705996/argocd-extension-thanos//deploy?ref=v0.1.0"
+kubectl apply -k "https://github.com/d9705996/argocd-extension-thanos//deploy?ref=v0.2.0"
 kubectl -n argocd set env deploy/thanos-argocd-backend \
   THANOS_URL=http://thanos-query.monitoring.svc:9090 \
   CLUSTERS="https://10.0.0.9:6443=edge-1"      # only where the label value is not the Argo CD cluster name
