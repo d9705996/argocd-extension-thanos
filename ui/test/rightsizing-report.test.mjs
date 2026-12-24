@@ -1,8 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildRightsizingReport } from '../src/rightsizing-report.ts';
+import { buildRightsizingReport, selectReportApplications } from '../src/rightsizing-report.ts';
 
 const app = (name) => ({ app: { metadata: { name, namespace: 'argocd' }, spec: { project: 'default' } }, cluster: { name: 'uk', value: 'uk-1' } });
+
+test('cluster-filtered reports include failed summaries using destination and cluster aliases', async () => {
+  const entry = (name, destination, cluster) => ({
+    app: { metadata: { name }, spec: { project: 'default', destination } },
+    ...(cluster ? { data: { cluster: { name: cluster, value: cluster } } } : { error: new Error('summary failed') }),
+  });
+  const entries = [
+    entry('good', { server: 'https://prod' }, 'prod'),
+    entry('failed', { name: 'production' }),
+    entry('other', { server: 'https://other' }, 'other'),
+    entry('other-failed', { server: 'https://other' }),
+    entry('uncertain', { server: 'https://unknown' }),
+  ];
+  const selected = selectReportApplications(entries, [{ server: 'https://prod', name: 'production' }], { cluster: 'prod', project: '', q: '' });
+  assert.deepEqual(selected.map((item) => item.app.metadata.name), ['good', 'failed', 'uncertain']);
+  assert.deepEqual(selected[1].cluster, { name: 'prod', value: 'prod' });
+  assert.equal(selected[2].clusterMatch, 'unknown');
+  const called = [];
+  const report = await buildRightsizingReport(selected, { cluster: 'prod', project: '', q: '' }, '7d', async (application) => {
+    called.push(application.metadata.name);
+    if (application.metadata.name === 'failed') throw new Error('unavailable');
+    return { range: '7d', at: '', rows: [], warnings: [] };
+  }, () => {});
+  assert.deepEqual(called, ['good', 'failed', 'uncertain']);
+  assert.equal(report.applications[1].status, 'error');
+  assert.equal(report.applications[2].clusterMatch, 'unknown');
+});
+
+test('unknown or conflicting destination mappings are not silently excluded', () => {
+  const failed = { app: { metadata: { name: 'failed' }, spec: { project: 'default', destination: { server: 'https://shared' } } }, error: new Error('failed') };
+  const peer = (name, cluster) => ({ app: { metadata: { name }, spec: { project: 'default', destination: { server: 'https://shared' } } }, data: { cluster: { name: cluster, value: cluster } } });
+  const filters = { cluster: 'prod', project: '', q: '' };
+  assert.equal(selectReportApplications([failed], [], filters)[0].clusterMatch, 'unknown');
+  assert.equal(selectReportApplications([failed, peer('a', 'prod'), peer('b', 'other')], [], filters)[0].clusterMatch, 'unknown');
+  assert.deepEqual(selectReportApplications([failed], [], { ...filters, project: 'other' }), []);
+});
 
 test('preserves recommendations, empty results, warnings and per-application errors', async () => {
   const rows = [{ container: 'web', cpuVerdict: 'over', recCpuRequest: 0.1, memVerdict: 'no-data' }];

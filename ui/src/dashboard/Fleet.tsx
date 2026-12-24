@@ -2,7 +2,7 @@ import * as React from 'react';
 import { AppEntry, appLink, fetchRightsizing, fetchThanos, useFleet, useLoad } from '../api';
 import { AlertsTable, Empty, ErrorBox, Frame, Kpi, Loading, Seg, STATUS, UpdatedAgo, Usage } from '../components';
 import { formatValue } from '../format';
-import { buildRightsizingReport } from '../rightsizing-report';
+import { buildRightsizingReport, ReportApplication, selectReportApplications } from '../rightsizing-report';
 import { Alert, Application, Stats } from '../types';
 import { ThanosView } from './ThanosStatus';
 
@@ -57,6 +57,7 @@ export function FleetMetrics() {
   );
   const scanned = entries.filter((e) => e.data);
   const failed = entries.filter((e) => e.error);
+  const reportApplications = selectReportApplications(state.entries, state.clusters, filters);
   const totals = sumStats(scanned.map((e) => e.data!.totals));
   const clusters = [...new Set(state.entries.map(clusterOf))].sort();
   const projects = [...new Set(state.entries.map((e) => e.app.spec.project || 'default'))].sort();
@@ -161,7 +162,7 @@ export function FleetMetrics() {
       ) : tab === 'alerts' ? (
         <FleetAlerts entries={scanned} />
       ) : tab === 'efficiency' ? (
-        <Efficiency entries={scanned} reportEntries={entries} filters={filters} canReport={!state.loading && !state.error} totals={totals} />
+        <Efficiency entries={scanned} reportApplications={reportApplications} filters={filters} canReport={!state.loading && !state.error} totals={totals} />
       ) : (
         <FleetThanos entries={scanned} />
       )}
@@ -510,7 +511,7 @@ function FleetAlerts({ entries }: { entries: AppEntry[] }) {
 // Requested but unused capacity: what requests reserve on the nodes beyond
 // current use. A current snapshot; each app's Rightsizing tab looks at p95
 // over days.
-function Efficiency({ entries, reportEntries, filters, canReport, totals }: { entries: AppEntry[]; reportEntries: AppEntry[]; filters: Filters; canReport: boolean; totals: Stats }) {
+function Efficiency({ entries, reportApplications, filters, canReport, totals }: { entries: AppEntry[]; reportApplications: ReportApplication[]; filters: Filters; canReport: boolean; totals: Stats }) {
   const [range, setRange] = React.useState('7d');
   const [progress, setProgress] = React.useState<{ done: number; total: number }>();
   const [reportMessage, setReportMessage] = React.useState('');
@@ -525,13 +526,9 @@ function Efficiency({ entries, reportEntries, filters, canReport, totals }: { en
     controller.current = request;
     setReportError(undefined);
     setReportMessage('');
-    setProgress({ done: 0, total: reportEntries.length });
+    setProgress({ done: 0, total: reportApplications.length });
     try {
-      const applications = reportEntries.map((e) => ({
-        app: e.app,
-        cluster: e.data?.cluster || { name: clusterOf(e) },
-      }));
-      const report = await buildRightsizingReport(applications, { ...filters }, range, fetchRightsizing, (done, total) => setProgress({ done, total }), request.signal);
+      const report = await buildRightsizingReport(reportApplications, { ...filters }, range, fetchRightsizing, (done, total) => setProgress({ done, total }), request.signal);
       request.signal.throwIfAborted();
       const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -545,7 +542,8 @@ function Efficiency({ entries, reportEntries, filters, canReport, totals }: { en
       }
       const failures = report.applications.filter((a) => a.status === 'error').length;
       const warnings = report.applications.filter((a) => a.status === 'ok' && a.data.warnings.length > 0).length;
-      setReportMessage(failures || warnings ? `Report downloaded with ${failures} failed and ${warnings} warning-bearing application(s). Review the report before using it.` : 'Report downloaded.');
+      const unknown = report.applications.filter((a) => a.clusterMatch === 'unknown').length;
+      setReportMessage(failures || warnings || unknown ? `Report downloaded with ${failures} failed, ${warnings} warning-bearing and ${unknown} cluster-uncertain application(s). Review the report before using it.` : 'Report downloaded.');
     } catch (error: unknown) {
       if (!request.signal.aborted) setReportError(error instanceof Error ? error : new Error(String(error)));
     } finally {
@@ -570,11 +568,12 @@ function Efficiency({ entries, reportEntries, filters, canReport, totals }: { en
           <h4 className='thd-card__title'>Rightsizing report</h4>
         </div>
         <div className='thd-card__body'>
-          <p className='thd-muted'>Download recommendations for all applications matching the filters when generation starts. Long ranges can take time; leaving this tab cancels generation.</p>
+          <p className='thd-muted'>Download recommendations for applications matching the filters when generation starts. Long ranges can take time; leaving this tab cancels generation.</p>
+          {reportApplications.some((a) => a.clusterMatch === 'unknown') && <div className='thd-notice'>Some applications could not be matched to a cluster. They will be included and marked as uncertain in the report.</div>}
           <div className='thd-toolbar'>
             <span className='thd-muted'>Usage over</span>
             <Seg value={range} options={[['24h', '24h'], ['7d', '7d'], ['14d', '14d'], ['30d', '30d']]} onChange={setRange} disabled={!!progress} />
-            <button className='thd-btn' onClick={generate} disabled={!canReport || !!progress || reportEntries.length === 0}>
+            <button className='thd-btn' onClick={generate} disabled={!canReport || !!progress || reportApplications.length === 0}>
               <i className={`fa ${progress ? 'fa-circle-notch fa-spin' : 'fa-download'}`} /> {progress ? `Generating ${progress.done}/${progress.total}` : 'Download JSON report'}
             </button>
           </div>

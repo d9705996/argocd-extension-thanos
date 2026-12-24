@@ -1,8 +1,10 @@
+import type { AppEntry, ArgoCluster } from './api';
 import type { Application, RightsizingResponse } from './types';
 
 export interface ReportApplication {
   app: Application;
   cluster: { name: string; value?: string };
+  clusterMatch?: 'unknown';
 }
 
 export interface ReportFilters {
@@ -18,6 +20,35 @@ type ReportResult = ReportApplication & (
 
 // Each request runs eight backend queries, so keep fleet-wide scans bounded.
 const CONCURRENCY = 3;
+
+function sameDestination(a: Application, b: Application, clusters: ArgoCluster[]): boolean {
+  const left = a.spec.destination;
+  const right = b.spec.destination;
+  if (!left || !right) return false;
+  if ((left.server && left.server === right.server) || (left.name && left.name === right.name)) return true;
+  return clusters.some((c) =>
+    !!((left.server && left.server === c.server) || (left.name && left.name === c.name)) &&
+    !!((right.server && right.server === c.server) || (right.name && right.name === c.name)),
+  );
+}
+
+export function selectReportApplications(entries: AppEntry[], clusters: ArgoCluster[], filters: ReportFilters): ReportApplication[] {
+  const q = filters.q.trim().toLowerCase();
+  return entries.flatMap((entry) => {
+    const app = entry.app;
+    if (filters.project && app.spec.project !== filters.project) return [];
+    if (q && !app.metadata.name.toLowerCase().includes(q) && !(app.spec.destination?.namespace || '').includes(q)) return [];
+
+    const cluster = entry.data?.cluster || { name: app.spec.destination?.name || app.spec.destination?.server || 'unknown' };
+    if (!filters.cluster) return [{ app, cluster }];
+    if (entry.data) return cluster.name === filters.cluster ? [{ app, cluster }] : [];
+
+    const peers = entries.filter((other) => other.data && sameDestination(app, other.app, clusters));
+    const names = new Set(peers.map((other) => other.data!.cluster.name));
+    if (names.size === 1) return names.has(filters.cluster) ? [{ app, cluster: peers[0].data!.cluster }] : [];
+    return [{ app, cluster, clusterMatch: 'unknown' as const }];
+  });
+}
 
 export async function buildRightsizingReport(
   applications: ReportApplication[],
