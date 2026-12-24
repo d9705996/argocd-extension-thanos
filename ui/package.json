@@ -1,6 +1,6 @@
 {
   "name": "thanos-argocd-extension-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "description": "Argo CD UI extension that shows Thanos / Prometheus metrics, alerts, sync impact and rightsizing",
@@ -8,6 +8,7 @@
     "build": "webpack --mode production",
     "build:dev": "webpack --mode development",
     "watch": "webpack --mode development --watch",
+    "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "package": "npm run build && tar -C dist -cf dist/extension-thanos.tar resources"
   },

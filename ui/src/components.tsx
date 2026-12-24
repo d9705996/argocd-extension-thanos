@@ -99,11 +99,11 @@ export function Usage({ used, request, limit, unit }: { used: number; request: n
   );
 }
 
-export function Seg<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+export function Seg<T extends string>({ value, options, onChange, disabled }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void; disabled?: boolean }) {
   return (
     <div className='thd-seg'>
       {options.map(([v, label]) => (
-        <button key={v} className={value === v ? 'thd-seg--on' : ''} onClick={() => onChange(v)}>
+        <button key={v} className={value === v ? 'thd-seg--on' : ''} onClick={() => onChange(v)} disabled={disabled}>
           {label}
         </button>
       ))}
