@@ -44,6 +44,7 @@ jobs:
       - name: Build and verify UI package
         run: |
           npm ci --no-fund --no-audit --prefix ui
+          npm test --prefix ui
           npm run typecheck --prefix ui
           bash hack/package-ui.sh
           tar -tf ui/dist/extension-thanos.tar | grep -Fx 'resources/thanos/extension-thanos.js'

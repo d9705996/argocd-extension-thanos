@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -58,6 +59,7 @@ func TestRightsizePodCgroupFallback(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
+
 	if r := rows[0]; r.Container != "app" || r.CPUP95 != 0.02 || r.MemMax != 40<<20 || r.CPUVerdict != "over" {
 		t.Fatalf("single container should get the pod cgroup usage: %+v", r)
 	}
@@ -68,5 +70,26 @@ func TestRightsizePodCgroupFallback(t *testing.T) {
 		if r.CPUP95 != 0 || r.CPUVerdict != "no-data" {
 			t.Fatalf("multi-container pod got usage: %+v", r)
 		}
+	}
+}
+
+type partialFailureQuerier struct{ podCgroupQuerier }
+
+func (q partialFailureQuerier) Query(ctx context.Context, expr string, at time.Time) ([]thanos.Sample, []string, error) {
+	if strings.Contains(expr, "quantile_over_time") && strings.Contains(expr, "container_cpu_usage_seconds_total") {
+		return nil, nil, errors.New("query unavailable")
+	}
+	return q.podCgroupQuerier.Query(ctx, expr, at)
+}
+
+func TestRightsizeReportsPartialQueryFailure(t *testing.T) {
+	w, _ := NewWorkload("Deployment", "shop", "web")
+	scope := Scope{ClusterLabel: "cluster", Cluster: "c", Namespaces: []string{"shop"}, Workloads: []Workload{w}}
+	rows, warnings, err := Rightsize(context.Background(), partialFailureQuerier{podCgroupQuerier{[]string{"app"}}}, scope, 24*time.Hour, time.Now())
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "CPU p95 query failed: query unavailable") {
+		t.Fatalf("partial failure not reported: %v", warnings)
 	}
 }

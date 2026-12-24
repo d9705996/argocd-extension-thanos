@@ -8,6 +8,7 @@
     "build": "webpack --mode production",
     "build:dev": "webpack --mode development",
     "watch": "webpack --mode development --watch",
+    "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "package": "npm run build && tar -C dist -cf dist/extension-thanos.tar resources"
   },

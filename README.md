@@ -22,6 +22,10 @@ Shows what your applications do at runtime, from Thanos (or any Prometheus-compa
   - *Thanos:* which cluster label value the application maps to, whether Thanos has data for it, and the health and time coverage of every store endpoint.
 - **"Metrics" page** in the left navigation, across every application the user can see: healthy applications, a *Needs attention* list (firing alerts, OOM kills, memory near the limit, unready pods, restarts, missing requests; worst first), every cluster side by side (click one to filter), top consumers, every alert, unused requested capacity per application, and the Thanos store status. Cluster, project and search filters are kept in the URL.
 
+The Metrics page's **Efficiency** tab can download a JSON rightsizing report for all applications matching the filters when generation starts, using a choice of 24 hours, 7, 14 or 30 days. It makes a separate, authorized rightsizing request for each application, so large fleets and long ranges can take time; leaving the tab cancels generation. The report records its schema version, generation time, filters, range, units and each application's identity, cluster, status and complete rightsizing response (including its measurement time, rows and warnings). Failed requests are recorded as errors rather than omitted. Values are CPU cores and memory bytes; savings are estimated across current pods, assuming at least one pod. Responses may be cached for up to five minutes. A successful response with no rows means no container data was returned, not that the application is right-sized.
+
+The report is input for review, not an instruction to apply changes: it uses the same usage-based recommendations as the application view, which cannot account for short startup peaks or application-specific requirements. Inspect failures, warnings and `no-data` verdicts before acting.
+
 | Application overview, syncs on the time axis | Sync impact |
 | --- | --- |
 | ![Overview](docs/screenshots/overview.png) | ![Sync impact](docs/screenshots/sync-impact.png) |

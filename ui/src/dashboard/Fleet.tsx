@@ -1,7 +1,8 @@
 import * as React from 'react';
-import { AppEntry, appLink, fetchThanos, useFleet, useLoad } from '../api';
-import { AlertsTable, Empty, ErrorBox, Frame, Kpi, Loading, STATUS, UpdatedAgo, Usage } from '../components';
+import { AppEntry, appLink, fetchRightsizing, fetchThanos, useFleet, useLoad } from '../api';
+import { AlertsTable, Empty, ErrorBox, Frame, Kpi, Loading, Seg, STATUS, UpdatedAgo, Usage } from '../components';
 import { formatValue } from '../format';
+import { buildRightsizingReport } from '../rightsizing-report';
 import { Alert, Application, Stats } from '../types';
 import { ThanosView } from './ThanosStatus';
 
@@ -160,7 +161,7 @@ export function FleetMetrics() {
       ) : tab === 'alerts' ? (
         <FleetAlerts entries={scanned} />
       ) : tab === 'efficiency' ? (
-        <Efficiency entries={scanned} totals={totals} />
+        <Efficiency entries={scanned} reportEntries={entries} filters={filters} canReport={!state.loading && !state.error} totals={totals} />
       ) : (
         <FleetThanos entries={scanned} />
       )}
@@ -509,7 +510,49 @@ function FleetAlerts({ entries }: { entries: AppEntry[] }) {
 // Requested but unused capacity: what requests reserve on the nodes beyond
 // current use. A current snapshot; each app's Rightsizing tab looks at p95
 // over days.
-function Efficiency({ entries, totals }: { entries: AppEntry[]; totals: Stats }) {
+function Efficiency({ entries, reportEntries, filters, canReport, totals }: { entries: AppEntry[]; reportEntries: AppEntry[]; filters: Filters; canReport: boolean; totals: Stats }) {
+  const [range, setRange] = React.useState('7d');
+  const [progress, setProgress] = React.useState<{ done: number; total: number }>();
+  const [reportMessage, setReportMessage] = React.useState('');
+  const [reportError, setReportError] = React.useState<Error>();
+  const generating = React.useRef(false);
+  const controller = React.useRef<AbortController>();
+  React.useEffect(() => () => controller.current?.abort(), []);
+  const generate = async () => {
+    if (generating.current) return;
+    generating.current = true;
+    const request = new AbortController();
+    controller.current = request;
+    setReportError(undefined);
+    setReportMessage('');
+    setProgress({ done: 0, total: reportEntries.length });
+    try {
+      const applications = reportEntries.map((e) => ({
+        app: e.app,
+        cluster: e.data?.cluster || { name: clusterOf(e) },
+      }));
+      const report = await buildRightsizingReport(applications, { ...filters }, range, fetchRightsizing, (done, total) => setProgress({ done, total }), request.signal);
+      request.signal.throwIfAborted();
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `rightsizing-${range}-${report.generatedAt.slice(0, 10)}.json`;
+        link.click();
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      const failures = report.applications.filter((a) => a.status === 'error').length;
+      const warnings = report.applications.filter((a) => a.status === 'ok' && a.data.warnings.length > 0).length;
+      setReportMessage(failures || warnings ? `Report downloaded with ${failures} failed and ${warnings} warning-bearing application(s). Review the report before using it.` : 'Report downloaded.');
+    } catch (error: unknown) {
+      if (!request.signal.aborted) setReportError(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      generating.current = false;
+      if (!request.signal.aborted) setProgress(undefined);
+    }
+  };
   const idle = (f: (s: Stats) => [number, number]) => (e: AppEntry) => Math.max(0, f(e.data!.totals)[1] - f(e.data!.totals)[0]);
   const idleCPU = idle((s) => [s.cpu, s.cpuRequest]);
   const idleMem = idle((s) => [s.memory, s.memRequest]);
@@ -522,6 +565,23 @@ function Efficiency({ entries, totals }: { entries: AppEntry[]; totals: Stats })
   const noRequests = entries.filter((e) => e.data!.totals.pods > 0 && (e.data!.totals.cpuRequest === 0 || e.data!.totals.memRequest === 0));
   return (
     <>
+      <div className='thd-card' style={{ marginBottom: 16 }}>
+        <div className='thd-card__head'>
+          <h4 className='thd-card__title'>Rightsizing report</h4>
+        </div>
+        <div className='thd-card__body'>
+          <p className='thd-muted'>Download recommendations for all applications matching the filters when generation starts. Long ranges can take time; leaving this tab cancels generation.</p>
+          <div className='thd-toolbar'>
+            <span className='thd-muted'>Usage over</span>
+            <Seg value={range} options={[['24h', '24h'], ['7d', '7d'], ['14d', '14d'], ['30d', '30d']]} onChange={setRange} disabled={!!progress} />
+            <button className='thd-btn' onClick={generate} disabled={!canReport || !!progress || reportEntries.length === 0}>
+              <i className={`fa ${progress ? 'fa-circle-notch fa-spin' : 'fa-download'}`} /> {progress ? `Generating ${progress.done}/${progress.total}` : 'Download JSON report'}
+            </button>
+          </div>
+          <ErrorBox error={reportError} />
+          {reportMessage && <div className='thd-notice' role='status'>{reportMessage}</div>}
+        </div>
+      </div>
       <div className='thd-kpis' style={{ gridTemplateColumns: 'repeat(3, minmax(150px, 1fr))' }}>
         <Kpi
           label='CPU requested, unused'

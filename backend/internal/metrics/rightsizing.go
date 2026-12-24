@@ -76,17 +76,18 @@ func Rightsize(ctx context.Context, q Querier, scope Scope, r time.Duration, now
 		return fmt.Sprintf(`max by (namespace, pod, container) (%s{%s,resource=%q})`, metric, Join(scope.Matchers(), scope.PodMatcher()), resource)
 	}
 	queries := []struct {
+		name string
 		expr string
 		set  func(*Sizing, float64)
 	}{
-		{"quantile_over_time(0.95, " + subquery(cpu) + ")", func(s *Sizing, v float64) { s.CPUP95 = math.Max(s.CPUP95, v) }},
-		{"max_over_time(" + subquery(cpu) + ")", func(s *Sizing, v float64) { s.CPUMax = math.Max(s.CPUMax, v) }},
-		{"quantile_over_time(0.95, " + subquery(mem) + ")", func(s *Sizing, v float64) { s.MemP95 = math.Max(s.MemP95, v) }},
-		{"max_over_time(" + subquery(mem) + ")", func(s *Sizing, v float64) { s.MemMax = math.Max(s.MemMax, v) }},
-		{spec("kube_pod_container_resource_requests", "cpu"), func(s *Sizing, v float64) { s.CPURequest = math.Max(s.CPURequest, v) }},
-		{spec("kube_pod_container_resource_limits", "cpu"), func(s *Sizing, v float64) { s.CPULimit = math.Max(s.CPULimit, v) }},
-		{spec("kube_pod_container_resource_requests", "memory"), func(s *Sizing, v float64) { s.MemRequest = math.Max(s.MemRequest, v) }},
-		{spec("kube_pod_container_resource_limits", "memory"), func(s *Sizing, v float64) { s.MemLimit = math.Max(s.MemLimit, v) }},
+		{"CPU p95", "quantile_over_time(0.95, " + subquery(cpu) + ")", func(s *Sizing, v float64) { s.CPUP95 = math.Max(s.CPUP95, v) }},
+		{"CPU maximum", "max_over_time(" + subquery(cpu) + ")", func(s *Sizing, v float64) { s.CPUMax = math.Max(s.CPUMax, v) }},
+		{"memory p95", "quantile_over_time(0.95, " + subquery(mem) + ")", func(s *Sizing, v float64) { s.MemP95 = math.Max(s.MemP95, v) }},
+		{"memory maximum", "max_over_time(" + subquery(mem) + ")", func(s *Sizing, v float64) { s.MemMax = math.Max(s.MemMax, v) }},
+		{"CPU requests", spec("kube_pod_container_resource_requests", "cpu"), func(s *Sizing, v float64) { s.CPURequest = math.Max(s.CPURequest, v) }},
+		{"CPU limits", spec("kube_pod_container_resource_limits", "cpu"), func(s *Sizing, v float64) { s.CPULimit = math.Max(s.CPULimit, v) }},
+		{"memory requests", spec("kube_pod_container_resource_requests", "memory"), func(s *Sizing, v float64) { s.MemRequest = math.Max(s.MemRequest, v) }},
+		{"memory limits", spec("kube_pod_container_resource_limits", "memory"), func(s *Sizing, v float64) { s.MemLimit = math.Max(s.MemLimit, v) }},
 	}
 
 	rows := map[string]*Sizing{}
@@ -99,13 +100,14 @@ func Rightsize(ctx context.Context, q Querier, scope Scope, r time.Duration, now
 	var firstErr error
 	for i, qq := range queries {
 		wg.Add(1)
-		go func(i int, expr string, set func(*Sizing, float64)) {
+		go func(i int, name, expr string, set func(*Sizing, float64)) {
 			defer wg.Done()
 			samples, w, err := q.Query(ctx, expr, now)
 			mu.Lock()
 			defer mu.Unlock()
 			warnings = appendUnique(warnings, w...)
 			if err != nil {
+				warnings = appendUnique(warnings, fmt.Sprintf("%s query failed: %v", name, err))
 				if firstErr == nil {
 					firstErr = err
 				}
@@ -140,7 +142,7 @@ func Rightsize(ctx context.Context, q Querier, scope Scope, r time.Duration, now
 				}
 				set(row, smp.Value)
 			}
-		}(i, scope.Labels.RewriteBuiltIn(qq.expr), qq.set)
+		}(i, qq.name, scope.Labels.RewriteBuiltIn(qq.expr), qq.set)
 	}
 	wg.Wait()
 	if firstErr != nil && len(rows) == 0 {

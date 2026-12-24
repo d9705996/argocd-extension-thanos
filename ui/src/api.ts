@@ -53,10 +53,10 @@ function appHeaders(app: Application): Record<string, string> {
   };
 }
 
-function ext<T>(app: Application, path: string, params: Record<string, string | undefined> = {}): Promise<T> {
+function ext<T>(app: Application, path: string, params: Record<string, string | undefined> = {}, signal?: AbortSignal): Promise<T> {
   const url = argoURL(`extensions/${EXTENSION}/api/v1/${path}`);
   Object.entries(params).forEach(([k, v]) => v && url.searchParams.set(k, v));
-  return call(url, { headers: appHeaders(app) });
+  return call(url, { headers: appHeaders(app), signal });
 }
 
 export const fetchSummary = (app: Application) => ext<SummaryResponse>(app, 'summary');
@@ -72,7 +72,7 @@ export const fetchMetrics = (app: Application, panel: string, range: string, gro
   ext<MetricsResponse>(app, 'metrics', { panel, range, group, workload: sel.workload, pod: sel.pod, end: end ? String(end) : undefined });
 export const fetchAlerts = (app: Application, range: string) => ext<AlertsResponse>(app, 'alerts', { range });
 export const fetchImpact = (app: Application, window: string) => ext<ImpactResponse>(app, 'impact', { window });
-export const fetchRightsizing = (app: Application, range: string) => ext<RightsizingResponse>(app, 'rightsizing', { range });
+export const fetchRightsizing = (app: Application, range: string, signal?: AbortSignal) => ext<RightsizingResponse>(app, 'rightsizing', { range }, signal);
 
 export interface Loadable<T> {
   data?: T;
